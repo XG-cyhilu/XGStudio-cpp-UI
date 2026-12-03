@@ -59,7 +59,9 @@ public:
     bool Visible = true;
     bool Enabled = true;
     bool Interactive = false;  // 命中测试的真正目标（装饰性子节点不接管点击）
-    bool Clip = false;         // 为真时子项被裁剪到内容区
+    bool Clip = false;
+    // Clip 为真时按圆角裁剪（圆角图片 / 头像 / 卡片内容）。0 表示普通矩形裁剪。
+    float ClipRadius = 0.f;         // 为真时子项被裁剪到内容区
     bool Caption = false;      // 标记为窗口拖动区（标题栏用）
     float Opacity = 1.f;       // 子树整体不透明度（弹层淡入用）
     std::wstring Id;
@@ -103,6 +105,11 @@ public:
     Gfx* GFX = nullptr;        // Surface 递归注入，供 Desired 精确测量
     const std::vector<std::shared_ptr<Widget>>& Children() const { return kids_; }
     Widget& Add(std::shared_ptr<Widget> child);
+    // 插到指定位置（动态列表头插 / 中间插入）；越界则追加。
+    Widget& AddAt(size_t index, std::shared_ptr<Widget> child);
+    bool Remove(Widget* child);                 // 摘掉一个直接子项（不销毁外部仍持有的 shared_ptr）
+    Widget* FindById(const std::wstring& id);    // 深度优先找 Id 匹配的子孙（含自身）
+    const Widget* FindById(const std::wstring& id) const;
     void Clear();
     void Detach();
 
@@ -123,6 +130,7 @@ public:
     virtual CursorShape CursorAt(float x, float y) const { return CursorShape::Arrow; }
     virtual bool Focusable() const { return false; }
     virtual bool WantsWheel() const { return false; }
+    virtual bool WantsHWheel() const { return false; }   // 横向滚动（触控板左右滑 / Shift+滚轮）
     bool Inside(float x, float y) const { return HitTest(x, y); }
 
     virtual void OnHover(bool) {}
@@ -132,6 +140,10 @@ public:
     virtual void OnRelease(bool /*inside*/) { Press = false; }
     virtual void OnClick();
     virtual void OnClickAt(float /*x*/, float /*y*/) { OnClick(); }
+    // 右键（含 Shift+F10 / 菜单键）。业务用它在光标处弹自己的菜单；库不内置菜单。
+    virtual void OnRightClickAt(float /*x*/, float /*y*/);
+    // 双击。Clicked 照常发，这里只处理"第二下"的语义（选词、打开等）。
+    virtual void OnDoubleClickAt(float /*x*/, float /*y*/);
     virtual void OnDrag(float /*x*/, float /*y*/) {}
     virtual void OnChar(wchar_t) {}
     // 键盘：焦点控件收到（Tab / Esc 由 Surface 先处理）。
@@ -139,6 +151,7 @@ public:
     virtual void OnKeyDown(int) {}
     virtual void OnFocus(bool) {}
     virtual void OnWheel(float /*dy*/, float /*x*/, float /*y*/) {}
+    virtual void OnHWheel(float /*dx*/, float /*x*/, float /*y*/) {}
     // 输入法消息（WM_IME_*），返回 true 表示已处理
     virtual bool OnImeMessage(HWND /*hwnd*/, UINT /*msg*/, WPARAM /*wp*/, LPARAM /*lp*/) { return false; }
     virtual bool ImeComposing() const { return false; }
@@ -148,6 +161,10 @@ public:
     void PaintTree(PaintCtx& ctx);
 
     std::function<void()> Clicked;
+    std::function<void(float, float)> RightClicked;   // 右键点击（x/y 为客户区 DIP）
+    std::function<void()> DoubleClicked;
+    // Alt+字符 访问键（大小写不敏感）。设置后按 Alt+该键会聚焦并激活控件。
+    wchar_t AccessKey = 0;
 
 protected:
     D2D1_RECT_F fr_{ 0, 0, 0, 0 };

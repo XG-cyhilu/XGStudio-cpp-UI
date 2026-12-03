@@ -241,7 +241,7 @@ std::shared_ptr<Dialog> Dialog::Open(Surface* host, std::wstring title, std::wst
         msg->Wrap = true;
         msg->W = innerW;
         msg->Color = host->Th().t.text2;
-        if (auto lay = host->G().Layout(dlg->Message, 14.f, 400, L"Microsoft YaHei",
+        if (auto lay = host->G().Layout(dlg->Message, 14.f, 400, host->G().family.c_str(),
                                         HAlign::Left, VAlign::Top, innerW, 4096.f, true)) {
             DWRITE_TEXT_METRICS tm{};
             lay->GetMetrics(&tm);

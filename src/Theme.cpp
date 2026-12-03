@@ -28,9 +28,6 @@ void Theme::Refresh() {
     t.onAccent    = OnColor(accent);
     t.accentSoft  = A(accent, .12f);
     t.accentSel   = A(accent, .18f);
-
-    t.text2 = Mix(t.wz, t.bj, .42f);
-    t.text3 = Mix(t.wz, t.bj, .62f);
 }
 
 void Theme::Set(Palette p, bool isDark) {

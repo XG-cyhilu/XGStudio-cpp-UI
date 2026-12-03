@@ -108,8 +108,10 @@ Tokens GetTokens(Palette p, bool dark) {
     t.accentSoft = A(t.accent, .12f);
     t.accentSel = A(t.accent, .18f);
 
-    t.text2 = Mix(t.wz, t.bj, .45f);
-    t.text3 = Mix(t.wz, t.bj, .65f);
+    // 次级文字：混向背景的比例决定对比度。.34 在浅/深两头都能过 4.5:1（12px 副标题也够）。
+    t.text2 = Mix(t.wz, t.bj, .34f);
+    // 三级文字只用于禁用态 / 占位装饰：禁用控件不受 WCAG 正文对比度约束。
+    t.text3 = Mix(t.wz, t.bj, .62f);
     t.border = dark ? Overlay(t, .14f) : Mix(t.wz, t.kp, .84f);
     t.divider = dark ? Overlay(t, .08f) : Mix(t.wz, t.kp, .90f);
     t.pressed = Mix(t.xt, t.wz, dark ? .08f : .07f);

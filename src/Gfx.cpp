@@ -121,6 +121,8 @@ bool Gfx::Init(HWND hwnd) {
     brushes.clear();
     shadowCache.clear();
     clipDepth = 0;
+    clipStack_.clear();
+    clipLayers_.clear();
     alpha = 1.f;
     if (!EnsureSwapTarget(w, h)) return false;
     if (!EnsureLayer(w, h)) return false;
@@ -205,6 +207,8 @@ void Gfx::DropResources() {
     shadowCache.clear();
     layouts.clear();
     clipDepth = 0;
+    clipStack_.clear();
+    clipLayers_.clear();
     alpha = 1.f;
     if (dc) dc->SetTarget(nullptr);
     layer.Reset();
@@ -259,27 +263,77 @@ IDWriteTextFormat* Gfx::Fmt(float px, int weight, const wchar_t* family, HAlign 
 
 IDWriteTextLayout* Gfx::Layout(const std::wstring& s, float px, int weight, const wchar_t* family,
                                HAlign ha, VAlign va, float maxWidth, float maxHeight, bool wrap) {
+    return CachedLayout(s, px, weight, family, ha, va, maxWidth, maxHeight, wrap, false);
+}
+
+IDWriteTextLayout* Gfx::CachedLayout(const std::wstring& s, float px, int weight,
+                                     const wchar_t* family, HAlign ha, VAlign va,
+                                     float maxWidth, float maxHeight, bool wrap, bool trim) {
     if (!dwrite || s.empty()) return nullptr;
     IDWriteTextFormat* f = Fmt(px, weight, family, ha, va, wrap);
     if (!f) return nullptr;
-    if (maxWidth < 1.f) maxWidth = 1.f;
-    if (maxHeight < 1.f) maxHeight = 1.f;
+    int mw = maxWidth < 1.f ? 1 : (int)maxWidth;
+    int mh = maxHeight < 1.f ? 1 : (int)maxHeight;
+
     uint64_t h = 1469598103934665603ULL;
     for (wchar_t c : s) h = Mix64(h, (uint64_t)c);
-    h = Mix64(h, (uint64_t)FmtKeyOf(px, weight, family, ha, va));
+    for (const wchar_t* p = family; *p; ++p) h = Mix64(h, (uint64_t)*p);
+    h = Mix64(h, (uint64_t)(int)(px * 100.f));
+    h = Mix64(h, (uint64_t)weight);
+    h = Mix64(h, (uint64_t)((int)ha * 16 + (int)va));
     h = Mix64(h, (uint64_t)(wrap ? 1 : 0));
-    h = Mix64(h, (uint64_t)(int)maxWidth);
-    h = Mix64(h, (uint64_t)(int)maxHeight);
+    h = Mix64(h, (uint64_t)(trim ? 2 : 0));
+    h = Mix64(h, (uint64_t)mw);
+    h = Mix64(h, (uint64_t)mh);
 
     auto it = layouts.find(h);
-    if (it != layouts.end()) return it->second.Get();
+    if (it != layouts.end()) {
+        TextCacheEntry& e = it->second;
+        // 哈希只是索引，命中后必须逐项比对，碰撞时才不会把别的文字当自己用
+        if (e.text == s && e.family == family && e.px == px && e.weight == weight &&
+            e.ha == (int)ha && e.va == (int)va && e.wrap == wrap && e.trim == trim &&
+            e.maxW == mw && e.maxH == mh && e.lay) {
+            e.tick = ++layoutTick_;
+            return e.lay.Get();
+        }
+    }
 
     ComPtr<IDWriteTextLayout> lay;
-    if (FAILED(dwrite->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, maxWidth, maxHeight, &lay)))
+    if (FAILED(dwrite->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, (float)mw, (float)mh, &lay)))
         return nullptr;
-    if (layouts.size() > 3000) layouts.clear();
-    layouts[h] = lay;
-    return lay.Get();
+    if (trim) {
+        ComPtr<IDWriteInlineObject> sign;
+        if (SUCCEEDED(dwrite->CreateEllipsisTrimmingSign(f, &sign))) {
+            DWRITE_TRIMMING tr{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+            lay->SetTrimming(&tr, sign.Get());
+        }
+    }
+
+    // 上限 2000 条；满了按最久未用淘汰 1/4，而不是整表清空（避免动态文字反复重建）
+    if (layouts.size() >= 2000) {
+        std::vector<std::pair<uint64_t, uint64_t>> ages;
+        ages.reserve(layouts.size());
+        for (const auto& kv : layouts) ages.emplace_back(kv.second.tick, kv.first);
+        const size_t drop = ages.size() / 4 + 1;
+        std::nth_element(ages.begin(), ages.begin() + drop, ages.end());
+        for (size_t i = 0; i < drop; ++i) layouts.erase(ages[i].second);
+    }
+
+    TextCacheEntry e;
+    e.lay = lay;
+    e.text = s;
+    e.family = family;
+    e.px = px;
+    e.weight = weight;
+    e.ha = (int)ha;
+    e.va = (int)va;
+    e.wrap = wrap;
+    e.trim = trim;
+    e.maxW = mw;
+    e.maxH = mh;
+    e.tick = ++layoutTick_;
+    layouts[h] = std::move(e);
+    return layouts[h].lay.Get();
 }
 
 void Gfx::Clear(D2D1_COLOR_F c) {
@@ -406,12 +460,44 @@ void Gfx::Shadow(D2D1_RECT_F rc, float rad, float spread, float dy, D2D1_COLOR_F
 void Gfx::PushClip(D2D1_RECT_F rc) {
     if (!rt) return;
     rt->PushAxisAlignedClip(rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    clipStack_.push_back(0);
     ++clipDepth;
 }
 
+void Gfx::PushClipRound(D2D1_RECT_F rc, float radius) {
+    if (!rt) return;
+    if (radius <= .5f) { PushClip(rc); return; }
+    ComPtr<ID2D1RoundedRectangleGeometry> geo;
+    if (factory && SUCCEEDED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(rc, radius, radius), &geo)) && dc) {
+        ComPtr<ID2D1Layer> lay;
+        if (SUCCEEDED(dc->CreateLayer(nullptr, &lay))) {
+            D2D1_LAYER_PARAMETERS1 p{};
+            p.contentBounds = rc;
+            p.geometricMask = geo.Get();
+            p.maskAntialiasMode = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
+            p.maskTransform = D2D1::Matrix3x2F::Identity();
+            p.opacity = 1.f;
+            p.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
+            dc->PushLayer(&p, lay.Get());
+            clipLayers_.push_back(lay);
+            clipStack_.push_back(1);
+            ++clipDepth;
+            return;
+        }
+    }
+    PushClip(rc);   // 几何/图层建不出来时退回矩形，至少不画穿
+}
+
 void Gfx::PopClip() {
-    if (!rt || clipDepth <= 0) return;
-    rt->PopAxisAlignedClip();
+    if (!rt || clipStack_.empty()) return;
+    uint8_t kind = clipStack_.back();
+    clipStack_.pop_back();
+    if (kind) {
+        rt->PopLayer();
+        if (!clipLayers_.empty()) clipLayers_.pop_back();
+    } else {
+        rt->PopAxisAlignedClip();
+    }
     --clipDepth;
 }
 
@@ -424,7 +510,7 @@ void Gfx::Text(D2D1_RECT_F rc, const std::wstring& s, float px, int weight, D2D1
     float w = rc.right - rc.left;
     float h = rc.bottom - rc.top;
     if (w <= 0.f || h <= 0.f) return;
-    IDWriteTextLayout* lay = Layout(s, px, weight, L"Microsoft YaHei", ha, va, w, h, wrap);
+    IDWriteTextLayout* lay = Layout(s, px, weight, family.c_str(), ha, va, w, h, wrap);
     if (!lay) return;
     if (auto br = Solid(c)) rt->DrawTextLayout(D2D1::Point2F(rc.left, rc.top), lay, br);
 }
@@ -438,35 +524,10 @@ void Gfx::TextTrim(D2D1_RECT_F rc, const std::wstring& s, float px, int weight, 
     float w = rc.right - rc.left;
     float h = rc.bottom - rc.top;
     if (w <= 0.f || h <= 0.f) return;
-    IDWriteTextFormat* f = Fmt(px, weight, L"Microsoft YaHei", ha, va);
-    if (!f) return;
 
-    // 与 Gfx::Layout 分开缓存：裁剪版的 layout 带 trimming，
-    // 不能跟普通绘制共用同一份（否则普通 Text 也会被截断）。
-    uint64_t key = 1469598103934665603ULL;
-    for (wchar_t ch : s) key = Mix64(key, (uint64_t)ch);
-    key = Mix64(key, (uint64_t)FmtKeyOf(px, weight, L"Microsoft YaHei", ha, va));
-    key = Mix64(key, (uint64_t)(int)w);
-    key = Mix64(key, (uint64_t)(int)h);
-    key ^= 0x9E3779B97F4A7C15ULL;   // trim 标记位
-
-    IDWriteTextLayout* lay = nullptr;
-    auto it = layouts.find(key);
-    if (it != layouts.end()) {
-        lay = it->second.Get();
-    } else {
-        ComPtr<IDWriteTextLayout> made;
-        if (FAILED(dwrite->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, w, h, &made)))
-            return;
-        ComPtr<IDWriteInlineObject> sign;
-        if (SUCCEEDED(dwrite->CreateEllipsisTrimmingSign(f, &sign))) {
-            DWRITE_TRIMMING tr{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-            made->SetTrimming(&tr, sign.Get());
-        }
-        if (layouts.size() > 3000) layouts.clear();
-        layouts[key] = made;
-        lay = made.Get();
-    }
+    // 裁剪版和普通绘制分开存：带 trimming 的 layout 不能复用给普通 Text
+    IDWriteTextLayout* lay = CachedLayout(s, px, weight, family.c_str(), ha, va, w, h, false, true);
+    if (!lay) return;
     if (auto br = Solid(c)) rt->DrawTextLayout(D2D1::Point2F(rc.left, rc.top), lay, br);
 }
 
@@ -483,7 +544,7 @@ void Gfx::Glyph(D2D1_RECT_F rc, const std::wstring& g, float px, D2D1_COLOR_F c,
 
 float Gfx::TextW(const std::wstring& s, float px, int weight) {
     if (!dwrite || s.empty()) return 0.f;
-    IDWriteTextLayout* lay = Layout(s, px, weight, L"Microsoft YaHei", HAlign::Left,
+    IDWriteTextLayout* lay = Layout(s, px, weight, family.c_str(), HAlign::Left,
                                     VAlign::Top, 10000.f);
     if (!lay) return 0.f;
     DWRITE_TEXT_METRICS tm{};

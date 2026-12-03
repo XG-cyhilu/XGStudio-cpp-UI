@@ -31,6 +31,8 @@ public:
     VAlign VAlignMode = VAlign::Top;
     bool Wrap = false;
     bool Ellipsis = false;    // 单行超宽时尾部截断加「…」
+    // 可选中复制：点/拖选字，Ctrl+C 复制，双击全选。仅单行（Wrap=false）生效。
+    bool Selectable = false;
 
     Label() = default;
     explicit Label(std::wstring text, float size = 14.f, int weight = 400)
@@ -44,6 +46,20 @@ public:
 
     D2D1_SIZE_F Desired(float availW, float availH) override;
     void Paint(PaintCtx& ctx) override;
+    bool Focusable() const override { return Selectable && !Wrap; }
+    CursorShape CursorAt(float, float) const override {
+        return Selectable ? CursorShape::IBeam : CursorShape::Arrow;
+    }
+    void OnPressAt(float x, float y) override;
+    void OnDrag(float x, float y) override;
+    void OnDoubleClickAt(float x, float y) override;
+    void OnKeyDown(int vk) override;
+
+private:
+    int selA_ = -1, selB_ = -1;
+    int dragAnchor_ = -1;
+    float TextOriginX() const;
+    int IndexAtX(float x) const;
 };
 
 // 按钮。Primary 为主色实心，其余为描边。
@@ -109,6 +125,9 @@ public:
     int Caret = 0;
     int SelAnchor = 0;        // 与 Caret 一起构成选区（相等即无选区）
     float MaxWidth = 1e6f;
+    bool Password = false;    // 只影响显示，Text 里仍是原文
+    bool ReadOnly = false;    // 可选中 / 复制 / 滚动，但不能改
+    int MaxLength = 0;        // 0 = 不限
 
     Input();
     explicit Input(std::wstring placeholder);
@@ -122,6 +141,8 @@ public:
     void OnChar(wchar_t c) override;
     void OnKeyDown(int vk) override;
     void OnClickAt(float x, float y) override;
+    // 双击选词（Fluent / Win32 文本框的标准行为）
+    void OnDoubleClickAt(float x, float y) override;
     void OnDrag(float x, float y) override;
     bool OnImeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) override;
     bool ImeComposing() const { return imeActive_; }
@@ -134,11 +155,21 @@ public:
 private:
     std::wstring comp_;       // 输入法组合串
     bool imeActive_ = false;
-    std::wstring undo_;       // 单级撤销快照
+    std::vector<std::wstring> undoStack_;   // 多级撤销（连打时 700ms 内合并成一步）
+    std::vector<std::wstring> redoStack_;
+    unsigned long long lastEditMs_ = 0;
+    bool lastEditTyping_ = false;
     float blinkT_ = 0.f;
     bool blinkOn_ = true;
     int dragAnchor_ = -1;
 
+    std::wstring Display() const;      // 密码模式下换成等长圆点
+    void PushUndo(bool typing);
+    void Undo();
+    void Redo();
+    static bool IsWordChar(wchar_t c);
+    int WordLeft(int pos) const;
+    int WordRight(int pos) const;
     void ClampCaret();
     int SelLo() const { return Caret < SelAnchor ? Caret : SelAnchor; }
     int SelHi() const { return Caret < SelAnchor ? SelAnchor : Caret; }
@@ -295,9 +326,11 @@ private:
     std::shared_ptr<Widget> menu_;
     std::shared_ptr<Widget> catcher_;   // 菜单展开时的全屏点击毯：点在菜单外只收菜单，不穿到下面
     std::vector<Widget*> menuRows_;   // 菜单项（弱引用式的裸指针，随 menu_ 一起销毁）
+    Widget* menuScroll_ = nullptr;    // 选项超过可用高度时的滚动容器
     float aLinear = 0.f;              // 线性进度 0..1，驱动 aOpen 的 smoothstep
     void OpenMenu();
     void SyncMenuSelection();
+    void EnsureMenuRowVisible(int index);
 };
 
 // 颜色选取器：饱和度/明度方块 + 色相条 + 十六进制输入 + 可选预设色板。

@@ -93,15 +93,22 @@ class VCUI_API ScrollView : public Widget {
 public:
     float ScrollY = 0.f;
     float TargetY = 0.f;
+    float ScrollX = 0.f;
+    float TargetX = 0.f;
     bool ShowBar = true;      // 自绘滚动条（静默细线，悬停/滚动时变粗）
     float BarW = 6.f;         // 滚动条最大宽度（DIP）
+    // 允许内容比视口宽：Shift+滚轮 / 触控板左右滑横向滚动，底部出现横向滑块。
+    // 默认关闭，保持"列布局永远填满宽度"的既有行为。
+    bool Horizontal = false;
 
     ScrollView();
     D2D1_SIZE_F Desired(float availW, float availH) override;
     void LayoutChildren() override;
     bool Update(float dt) override;
     bool WantsWheel() const override { return true; }
+    bool WantsHWheel() const override { return Horizontal; }
     void OnWheel(float dy, float x, float y) override;
+    void OnHWheel(float dx, float x, float y) override;
     void OnPressAt(float x, float y) override;
     void OnDrag(float x, float y) override;
     void OnRelease(bool inside) override;
@@ -114,19 +121,27 @@ public:
     // 把一块矩形（绝对坐标）滚进视口：键盘焦点移动 / 外部定位用
     void ScrollIntoView(D2D1_RECT_F rc);
 
-    // 内容区高度 / 视口高度 / 可滚动范围（供外部做进度指示）
+    // 内容区尺寸 / 视口尺寸 / 可滚动范围（供外部做进度指示）
     float ContentHeight() const;
     float ViewHeight() const;
+    float ContentWidth() const;
+    float ViewWidth() const;
 
 private:
     D2D1_RECT_F ThumbRect() const;
     D2D1_RECT_F TrackRect() const;
+    D2D1_RECT_F HThumbRect() const;
+    D2D1_RECT_F HTrackRect() const;
     float MaxScroll() const;
+    float MaxScrollX() const;
 
     bool draggingBar_ = false;
+    bool draggingH_ = false;
     float grab_ = 0.f;        // 抓手相对滑块顶部的偏移
     float aBar = 0.f;         // 滚动条显现权重 0..1
     float barHold_ = 0.f;     // 滚动静默期（秒），期间保持显示
+    float velY_ = 0.f;        // 惯性速度（DIP/s），滚轮甩动后衰减
+    float velX_ = 0.f;
 };
 
 } // namespace vcui

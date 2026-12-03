@@ -270,12 +270,21 @@ void Dropdown::OpenMenu() {
         catcher_.reset();
     }
     menuRows_.clear();
+    menuScroll_ = nullptr;
     aLinear = 0.f;
     aOpen = 0.f;
 
     float menuW = MenuWidth > 0 ? MenuWidth : (fr_.right - fr_.left);
     float rowH = 34.f;
-    float menuH = float(Items.size()) * rowH + 8.f;
+    float wantH = float(Items.size()) * rowH + 8.f;
+    float gap = 4.f;
+
+    // 下方放不下就先算上方；哪边大往哪边翻，再把高度压进可用空间（超出部分交给滚动）
+    float below = Host->ClientSize().height - (fr_.bottom + gap);
+    float above = fr_.top - gap;
+    bool up = below < wantH && above > below;
+    float space = std::max(0.f, up ? above : below);
+    float shownH = std::min(wantH, space);
 
     auto card = std::make_shared<Card>();
     card->PL = card->PT = card->PR = card->PB = 4.f;
@@ -283,7 +292,19 @@ void Dropdown::OpenMenu() {
     card->Shadow = true;
 
     auto box = VBox(0.f);
-    card->Add(box);
+    bool scrollable = wantH > shownH + .5f;
+    if (scrollable) {
+        auto sv = std::make_shared<ScrollView>();
+        sv->ShowBar = true;
+        sv->Add(box);
+        card->Add(sv);
+        menuScroll_ = sv.get();
+        // 打开时把当前选中项带到可视区（居中），长列表不用每次手动找
+        float maxS = std::max(0.f, wantH - (shownH - 8.f));
+        sv->ScrollY = sv->TargetY = std::clamp((float)Selected * rowH - (shownH - rowH) * .5f, 0.f, maxS);
+    } else {
+        card->Add(box);
+    }
 
     for (size_t i = 0; i < Items.size(); ++i) {
         auto row = std::make_shared<ListRow>(Items[i], L"", L"");
@@ -303,9 +324,9 @@ void Dropdown::OpenMenu() {
     }
 
     card->X = fr_.left;
-    card->Y = fr_.bottom + 4.f;
+    card->Y = up ? (fr_.top - gap - shownH) : (fr_.bottom + gap);
     card->W = menuW;
-    card->H = menuH;
+    card->H = shownH;
 
     card->Opacity = 0.f;       // 先透明再挂上去：否则第一帧会以全不透明画出来，看起来闪一下
 
@@ -328,6 +349,14 @@ void Dropdown::SyncMenuSelection() {
     for (size_t i = 0; i < menuRows_.size(); ++i)
         if (auto* r = dynamic_cast<ListRow*>(menuRows_[i]))
             r->Selected = (int(i) == Selected);
+    EnsureMenuRowVisible(Selected);
+}
+
+void Dropdown::EnsureMenuRowVisible(int index) {
+    if (!menuScroll_ || index < 0 || index >= (int)menuRows_.size()) return;
+    D2D1_RECT_F f = menuRows_[(size_t)index]->Frame();
+    if (f.bottom - f.top < 1.f) return;      // 还没排过版，等下一帧
+    static_cast<ScrollView*>(menuScroll_)->ScrollIntoView(f);
 }
 
 void Dropdown::OnKeyDown(int vk) {
@@ -370,6 +399,7 @@ void Dropdown::OnKeyDown(int vk) {
 void Dropdown::CloseMenu() {
     Open = false;
     menuRows_.clear();
+    menuScroll_ = nullptr;
     if (Host) {
         Host->ClearDismissIf(this);
         Host->PlayAnim();      // 淡出同样要帧循环来推 aOpen

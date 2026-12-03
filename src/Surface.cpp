@@ -83,7 +83,8 @@ bool Surface::Create(const std::wstring& title, int width, int height, bool dark
     if (!registered) {
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
-        wc.style = CS_HREDRAW | CS_VREDRAW;
+        // CS_DBLCLKS：没有它系统不会生成 WM_LBUTTONDBLCLK，双击永远收不到
+        wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
         wc.lpfnWndProc = &Surface::WndProcThunk;
         wc.hInstance = inst;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -94,9 +95,11 @@ bool Surface::Create(const std::wstring& title, int width, int height, bool dark
     }
 
     theme_.Set(Palette::Microsoft, dark);
+    g_.family = theme_.m.family;
     startTick_ = GetTickCount64();
 
-    // 客户区尺寸按 DPI 换算回物理像素
+    // 先用系统 DPI 建窗，拿到 HWND 后再按窗口所在显示器的 DPI 校正——多屏混合 DPI 时
+    // 系统 DPI 不一定是这块屏的 DPI，直接拿它定标会整体缩放错一档。
     uint32_t dpi = GetDpiForSystem();
     scale_ = (float)dpi / 96.f;
 
@@ -112,6 +115,16 @@ bool Surface::Create(const std::wstring& title, int width, int height, bool dark
     hwnd_ = CreateWindowExW(0, kClass, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,
                             rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
+
+    // 按窗口实际 DPI 重定标并校正客户区尺寸（DIP 为准）
+    scale_ = (float)GetDpiForWindow(hwnd_) / 96.f;
+    if (scale_ <= 0.f) scale_ = 1.f;
+    {
+        RECT wr{ 0, 0, (LONG)std::lround(width * scale_), (LONG)std::lround(height * scale_) };
+        if (!customFrame_) AdjustWindowRectEx(&wr, style, FALSE, 0);
+        SetWindowPos(hwnd_, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 
     SetCaptionDark(hwnd_, dark);
 
@@ -254,6 +267,7 @@ bool Surface::Maximized() const {
 
 void Surface::SetTheme(Palette p, bool dark) {
     theme_.Set(p, dark);
+    g_.family = theme_.m.family;
     SetCaptionDark(hwnd_, dark);
     Invalidate();
 }
@@ -489,6 +503,18 @@ Widget* Surface::HitAt(float x, float y, bool* inOverlay) {
     return root_ ? root_->Hit(x, y) : nullptr;
 }
 
+Widget* Surface::FindAccessKey(Widget* w, wchar_t key) const {
+    if (!w || !w->Visible || !w->Enabled) return nullptr;
+    if (w->AccessKey) {
+        wchar_t k = w->AccessKey;
+        if (k >= L'a' && k <= L'z') k = (wchar_t)(k - 32);
+        if (k == key) return w;
+    }
+    for (const auto& child : w->Children())
+        if (Widget* hit = FindAccessKey(child.get(), key)) return hit;
+    return nullptr;
+}
+
 void Surface::UpdateCursor(float x, float y) {
     Widget* w = HitAt(x, y);
     if (!w) { SetCursor(LoadCursorW(nullptr, IDC_ARROW)); return; }
@@ -606,6 +632,19 @@ LRESULT CALLBACK Surface::WndProcThunk(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_DPICHANGED: {
+        // wp = (newDpiY << 16) | newDpiX；按建议矩形搬窗，再让 WM_SIZE 重建缓冲。
+        uint32_t newDpi = HIWORD(wp);
+        if (newDpi >= 48) {
+            scale_ = (float)newDpi / 96.f;
+            g_.dpi_ = (float)newDpi;
+        }
+        RECT* sug = reinterpret_cast<RECT*>(lp);
+        SetWindowPos(hwnd_, nullptr, sug->left, sug->top, sug->right - sug->left,
+                     sug->bottom - sug->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Invalidate();
+        return 0;
+    }
     case WM_SIZE: {
         width_ = LOWORD(lp);
         height_ = HIWORD(lp);
@@ -706,6 +745,16 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         float x = (float)GET_X_LPARAM(lp) / scale_;
         float y = (float)GET_Y_LPARAM(lp) / scale_;
 
+        // 申请 WM_MOUSELEAVE：鼠标移出窗口（且没有捕获）时清掉 hover，否则按钮会一直亮着
+        if (!trackingMouse_) {
+            TRACKMOUSEEVENT tme{};
+            tme.cbSize = sizeof(tme);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = hwnd_;
+            TrackMouseEvent(&tme);
+            trackingMouse_ = true;
+        }
+
         if (mouseDown_ && active_) {
             if (!dragging_) {
                 float dx = x - downX_, dy = y - downY_;
@@ -727,6 +776,22 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             KickAnim();    // 只有悬停目标变了才起缓动；单纯移动鼠标不再整窗重画
             Invalidate();
         }
+        return 0;
+    }
+
+    case WM_MOUSELEAVE: {
+        trackingMouse_ = false;
+        if (hot_) {
+            hot_->Hover = false;
+            hot_->OnHover(false);
+            hot_ = nullptr;
+        }
+        HideTooltip();
+        ArmTooltip(nullptr);
+        if (mouseDown_ && !dragging_) {   // 按下后拖出窗口：保留捕获，但别让控件停在悬停态
+            for (Widget* p = active_; p; p = p->Parent) p->Hover = false;
+        }
+        Invalidate();
         return 0;
     }
 
@@ -768,6 +833,27 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
 
+    case WM_LBUTTONDBLCLK: {
+        float x = (float)GET_X_LPARAM(lp) / scale_;
+        float y = (float)GET_Y_LPARAM(lp) / scale_;
+        Widget* w = HitAt(x, y);
+        SetCapture(hwnd_);
+        mouseDown_ = true;
+        downX_ = x; downY_ = y;
+        dragging_ = false;
+        active_ = w;
+        suppressClick_ = true;      // 这一轮抬起只当双击，不再发一次单击
+        if (focusVisible_) { focusVisible_ = false; Invalidate(); }
+        if (w) {
+            if (w->Focusable()) SetFocus(w);
+            w->OnPressAt(x, y);
+            w->OnDoubleClickAt(x, y);
+        }
+        KickAnim();
+        Invalidate();
+        return 0;
+    }
+
     case WM_LBUTTONUP: {
         float x = (float)GET_X_LPARAM(lp) / scale_;
         float y = (float)GET_Y_LPARAM(lp) / scale_;
@@ -776,14 +862,44 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         Widget* w = active_;
         active_ = nullptr;
         dragging_ = false;
+        bool swallowClick = suppressClick_;
+        suppressClick_ = false;
         if (w) {
             bool inside = w->HitTest(x, y);
             w->OnRelease(inside);
-            if (inside) w->OnClickAt(x, y);
+            if (inside && !swallowClick) w->OnClickAt(x, y);
         }
         UpdateCursor(x, y);
         KickAnim();
         Invalidate();
+        return 0;
+    }
+
+    case WM_CONTEXTMENU: {
+        // 鼠标右键和 Shift+F10 / 菜单键都会走到这里（系统只发这一条，不会重复）
+        float x = 0.f, y = 0.f;
+        Widget* w = nullptr;
+        if (lp == (LPARAM)-1) {
+            w = focus_ ? focus_ : hot_;
+            if (w) {
+                D2D1_RECT_F f = w->Frame();
+                x = (f.left + f.right) * .5f;
+                y = (f.top + f.bottom) * .5f;
+            }
+        } else {
+            POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            ScreenToClient(hwnd_, &pt);
+            x = (float)pt.x / scale_;
+            y = (float)pt.y / scale_;
+            w = HitAt(x, y);
+        }
+        if (w) {
+            if (!focusVisible_) { focusVisible_ = true; Invalidate(); }
+            w->OnRightClickAt(x, y);
+            KickAnim();
+            Invalidate();
+            return 0;
+        }
         return 0;
     }
 
@@ -837,11 +953,43 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         float y = (float)pt.y / scale_;
         Widget* w = HitAt(x, y);
         float dy = (float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA;
+        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+
+        // Shift+滚轮先找支持横向滚动的容器；没有就退回纵向
+        if (shift) {
+            for (Widget* q = w; q; q = q->Parent) {
+                if (q->WantsHWheel()) {
+                    q->OnHWheel(dy, x, y);
+                    InvalidateRectD(q->Frame());
+                    KickAnim();
+                    return 0;
+                }
+            }
+        }
         // 冒泡到最近的可滚动祖先
         while (w) {
             if (w->WantsWheel()) {
                 w->OnWheel(dy, x, y);
                 InvalidateRectD(w->Frame());   // 滚动只重绘滚动容器，别整窗刷
+                KickAnim();
+                break;
+            }
+            w = w->Parent;
+        }
+        return 0;
+    }
+
+    case WM_MOUSEHWHEEL: {
+        POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        ScreenToClient(hwnd_, &pt);
+        float x = (float)pt.x / scale_;
+        float y = (float)pt.y / scale_;
+        Widget* w = HitAt(x, y);
+        float dx = (float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA;
+        while (w) {
+            if (w->WantsHWheel()) {
+                w->OnHWheel(dx, x, y);
+                InvalidateRectD(w->Frame());
                 KickAnim();
                 break;
             }
@@ -880,6 +1028,26 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if ((GetKeyState(VK_MENU) & 0x8000) && focus_ && (wp == VK_DOWN || wp == VK_UP)) {
             if (!focusVisible_) focusVisible_ = true;
             focus_->OnKeyDown(wp == VK_DOWN ? VK_F4 : VK_ESCAPE);
+            Invalidate();
+            return 0;
+        }
+        break;
+    }
+
+    case WM_SYSCHAR: {
+        // Alt+字母：找树里 AccessKey 匹配的控件，聚焦并激活（Fluent 的助记键行为）
+        wchar_t c = (wchar_t)wp;
+        if (c >= L'a' && c <= L'z') c = (wchar_t)(c - 32);
+        Widget* w = root_ ? FindAccessKey(root_.get(), c) : nullptr;
+        if (!w) {
+            for (const auto& o : overlays_)
+                if ((w = FindAccessKey(o.get(), c)) != nullptr) break;
+        }
+        if (w) {
+            if (!focusVisible_) focusVisible_ = true;
+            SetFocus(w);
+            w->OnClick();
+            KickAnim();
             Invalidate();
             return 0;
         }

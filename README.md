@@ -194,7 +194,7 @@ return vcui::CreateAppWindow(o);
 | `VBox(gap)` / `HBox(gap)` | 一维栈；主轴按 `Basis`/内容取值，剩余空间按 `Grow` 分配；交叉轴 `Cross = Start/Center/End/Stretch`（默认 Stretch） |
 | `Card` | 底色 + 圆角 + 描边 + 投影，`Shadow` / `Border` / `Radius` / `Fill` 可关 |
 | `Grid(cols, gap)` | 等宽网格，行高取该行最高的子项（信息卡、磁贴布局） |
-| `ScrollView` | 单子项纵向滚动；滚轮带缓动、**自带自绘滚动条**（静默 2px，悬停/滚动时变粗，可拖拽） |
+| `ScrollView` | 单子项滚动；纵向默认，`Horizontal=true` 时支持横向（Shift+滚轮 / 触控板横滑，底部滑块）；滚轮带惯性余速、**自带自绘滚动条**（静默 2px，悬停/滚动时变粗，可拖拽） |
 | `VirtualList` | **虚拟列表**：数据上万条也只实例化视口里那几行，滚走立即回收给下面的行复用（见下节） |
 | `Absolute` | 子项用 `X/Y/W/H` 绝对定位 |
 | `Spacer(size)` / `Divider()` | 留白（`size=0` 时 `Grow=1` 撑满）/ 1px 分隔线（`Vertical` 可竖排） |
@@ -614,12 +614,12 @@ XGStudio-cpp-UI/
 
 ## 已知未做
 
-- 滚动无惯性余速（滚动条本身已自绘，支持悬停显形与拖拽）
-- 下拉只向下展开，不自动翻转
-- 跨屏 DPI 变化（`WM_DPICHANGED`）尚未实测重算，只在启动时按系统 DPI 定标
+- 下拉展开带滚动、会自动上下翻转，但没有 type-ahead（输字母跳选项）
 - 阴影是 4 层圆角位图叠加，不是真高斯
 - `Segmented` 悬停段（`Hot`）尚未按鼠标位置计算
 - 旧页淡出 + 新页错峰入场：目前只有新页入场，旧页是硬切
+- 无障碍（UI Automation，`WM_GETOBJECT`）与文件拖放（`WM_DROPFILES` / `IDropTarget`）尚未接
+- `RightClicked` 只负责事件分发，上下文菜单控件还没做
 
 ## 许可
 

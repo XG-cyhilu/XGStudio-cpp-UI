@@ -67,6 +67,52 @@ Widget& Widget::Add(std::shared_ptr<Widget> child) {
     return *this;
 }
 
+Widget& Widget::AddAt(size_t index, std::shared_ptr<Widget> child) {
+    if (!child) return *this;
+    child->Parent = this;
+    if (Host || GFX) {
+        std::shared_ptr<Widget> keep = child;
+        std::function<void(Widget*)> walk = [&](Widget* w) {
+            w->Host = Host;
+            if (GFX) w->GFX = GFX;
+            for (auto& k : w->Children()) walk(k.get());
+        };
+        walk(keep.get());
+    }
+    if (index > kids_.size()) index = kids_.size();
+    kids_.insert(kids_.begin() + (ptrdiff_t)index, std::move(child));
+    return *this;
+}
+
+bool Widget::Remove(Widget* child) {
+    for (auto it = kids_.begin(); it != kids_.end(); ++it) {
+        if (it->get() == child) {
+            // 先切断引用链，再把 shared_ptr 交给临时变量析构（外部可能还持有）
+            std::shared_ptr<Widget> keep = std::move(*it);
+            kids_.erase(it);
+            keep->Parent = nullptr;
+            return true;
+        }
+    }
+    return false;
+}
+
+Widget* Widget::FindById(const std::wstring& id) {
+    if (id.empty()) return nullptr;
+    if (Id == id) return this;
+    for (const auto& k : kids_)
+        if (Widget* hit = k->FindById(id)) return hit;
+    return nullptr;
+}
+
+const Widget* Widget::FindById(const std::wstring& id) const {
+    if (id.empty()) return nullptr;
+    if (Id == id) return this;
+    for (const auto& k : kids_)
+        if (const Widget* hit = k->FindById(id)) return hit;
+    return nullptr;
+}
+
 void Widget::Clear() {
     kids_.clear();
 }
@@ -119,6 +165,14 @@ void Widget::OnClick() {
     if (Clicked) Clicked();
 }
 
+void Widget::OnRightClickAt(float x, float y) {
+    if (RightClicked) RightClicked(x, y);
+}
+
+void Widget::OnDoubleClickAt(float, float) {
+    if (DoubleClicked) DoubleClicked();
+}
+
 void Widget::Paint(PaintCtx& ctx) {
     if (!Visible) return;
     if (Bg.a > 0.f && fr_.right > fr_.left && fr_.bottom > fr_.top)
@@ -136,7 +190,7 @@ void Widget::PaintTree(PaintCtx& ctx) {
     float savedAlpha = ctx.g.alpha;
     ctx.g.alpha *= Opacity;
     Paint(ctx);
-    if (Clip) ctx.g.PushClip(Content());
+    if (Clip) ctx.g.PushClipRound(Content(), ClipRadius);
     for (auto& k : kids_) k->PaintTree(ctx);
     if (Clip) ctx.g.PopClip();
     ctx.g.alpha = savedAlpha;

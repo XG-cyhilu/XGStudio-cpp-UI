@@ -101,6 +101,11 @@ if (VCUI_BUILD_DEMO)
     add_executable(VCUILayoutCheck tools/layoutcheck.cpp)
     target_link_libraries(VCUILayoutCheck PRIVATE VCUI::vcui)
     target_compile_options(VCUILayoutCheck PRIVATE /utf-8 /W3)
+
+    # Token 对比度自检：两套色板 × 浅/深，正文 token 不达 WCAG AA 时退出码 2
+    add_executable(VCUITokenCheck tools/tokencheck.cpp)
+    target_link_libraries(VCUITokenCheck PRIVATE VCUI::vcui)
+    target_compile_options(VCUITokenCheck PRIVATE /utf-8 /W3)
 endif()
 
 # ---- 安装 / 导出，供 find_package(VCUI) 使用 ----

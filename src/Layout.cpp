@@ -336,30 +336,77 @@ float ScrollView::ContentHeight() const {
     return f.bottom - f.top;
 }
 
+float ScrollView::ContentWidth() const {
+    if (kids_.empty()) return 0.f;
+    D2D1_RECT_F f = kids_[0]->Frame();
+    return f.right - f.left;
+}
+
+float ScrollView::ViewWidth() const {
+    D2D1_RECT_F in = Content();
+    return in.right - in.left;
+}
+
 float ScrollView::MaxScroll() const {
     return max(0.f, ContentHeight() - ViewHeight());
 }
 
+float ScrollView::MaxScrollX() const {
+    return max(0.f, ContentWidth() - ViewWidth());
+}
+
 void ScrollView::LayoutChildren() {
     if (kids_.empty()) return;
+    // 横向滚动时在底部留出一条滑块的沟槽，内容不压住它
+    PB = Horizontal && ShowBar ? 8.f : 0.f;
     D2D1_RECT_F in = Content();
     // 右侧留出滚动条沟槽，内容不会盖住滑块（也保证滑块能收到点击）
     float gutter = ShowBar ? (BarW + 6.f) : 0.f;
     auto& content = kids_[0];
+    float viewW = max(0.f, in.right - in.left - gutter);
+    float cw = viewW;
+    if (Horizontal) {
+        float want = content->W > 0 ? content->W : content->Desired(1e6f, in.bottom - in.top).width;
+        cw = max(viewW, want);
+    }
     float ch = content->H > 0 ? content->H
-                              : content->Desired(in.right - in.left - gutter, 1e6f).height;
+                              : content->Desired(cw, 1e6f).height;
     float maxScroll = max(0.f, ch - (in.bottom - in.top));
+    float maxScrollX = max(0.f, cw - viewW);
     ScrollY = std::clamp(ScrollY, 0.f, maxScroll);
     TargetY = std::clamp(TargetY, 0.f, maxScroll);
-    content->Arrange(D2D1_RECT_F{ in.left, in.top - ScrollY, in.right - gutter, in.top - ScrollY + ch });
+    ScrollX = std::clamp(ScrollX, 0.f, maxScrollX);
+    TargetX = std::clamp(TargetX, 0.f, maxScrollX);
+    content->Arrange(D2D1_RECT_F{ in.left - ScrollX, in.top - ScrollY,
+                                  in.left - ScrollX + cw, in.top - ScrollY + ch });
 }
 
 bool ScrollView::Update(float dt) {
     bool changed = Widget::Update(dt);
-    if (ScrollY != TargetY) {
-        float k = 1.f - std::exp(-dt / .085f);
-        ScrollY += (TargetY - ScrollY) * k;
-        if (std::abs(TargetY - ScrollY) < .5f) ScrollY = TargetY;
+
+    // 惯性：滚轮给速度，位置按速度推进、速度指数衰减；渐停后交回目标值缓动。
+    auto step = [&](float& pos, float& vel, float target, float maxS) {
+        if (std::abs(vel) > 1.f) {
+            pos += vel * dt;
+            vel *= std::exp(-dt / .30f);
+            if (pos <= 0.f) { pos = 0.f; vel = 0.f; }
+            else if (pos >= maxS) { pos = maxS; vel = 0.f; }
+            if (std::abs(vel) < 2.f) vel = 0.f;
+            target = pos;
+            return true;
+        }
+        if (pos != target) {
+            float k = 1.f - std::exp(-dt / .085f);
+            pos += (target - pos) * k;
+            if (std::abs(target - pos) < .5f) pos = target;
+            return true;
+        }
+        return false;
+    };
+
+    bool movedY = step(ScrollY, velY_, TargetY, MaxScroll());
+    bool movedX = Horizontal && step(ScrollX, velX_, TargetX, MaxScrollX());
+    if (movedY || movedX) {
         LayoutChildren();
         AnimDirty = true;
         changed = true;
@@ -368,8 +415,8 @@ bool ScrollView::Update(float dt) {
         barHold_ -= dt;
         if (barHold_ < 0.f) barHold_ = 0.f;
     }
-    float target = (draggingBar_ || Hover || barHold_ > 0.f) ? 1.f : 0.f;
-    if (MaxScroll() <= .5f) target = 0.f;   // 内容不足一屏就不显示
+    float target = (draggingBar_ || draggingH_ || Hover || barHold_ > 0.f) ? 1.f : 0.f;
+    if (MaxScroll() <= .5f && MaxScrollX() <= .5f) target = 0.f;   // 横竖都不需要就不显示
     if (aBar != target) {
         float k = 1.f - std::exp(-dt / .12f);
         aBar += (target - aBar) * k;
@@ -381,8 +428,15 @@ bool ScrollView::Update(float dt) {
 }
 
 void ScrollView::OnWheel(float dy, float, float) {
-    TargetY -= dy * 48.f;
-    TargetY = std::clamp(TargetY, 0.f, MaxScroll());
+    TargetY = ScrollY;                 // 交给惯性推进，避免和缓动目标打架
+    velY_ -= dy * 160.f;
+    barHold_ = .9f;
+}
+
+void ScrollView::OnHWheel(float dx, float, float) {
+    if (!Horizontal) { OnWheel(dx, 0, 0); return; }
+    TargetX = ScrollX;
+    velX_ -= dx * 160.f;
     barHold_ = .9f;
 }
 
@@ -401,6 +455,7 @@ void ScrollView::OnKeyDown(int vk) {
     next = std::clamp(next, 0.f, MaxScroll());
     if (std::abs(next - TargetY) < .5f && std::abs(next - ScrollY) < .5f) return;
     TargetY = next;
+    velY_ = 0.f;
     barHold_ = .9f;
     if (Host) { Host->PlayAnim(); Host->InvalidateRectD(fr_); }
 }
@@ -415,12 +470,23 @@ void ScrollView::ScrollIntoView(D2D1_RECT_F rc) {
     next = std::clamp(next, 0.f, MaxScroll());
     if (std::abs(next - TargetY) < .5f) return;
     TargetY = next;
+    velY_ = 0.f;
     barHold_ = .9f;
 }
 
 void ScrollView::OnPressAt(float x, float y) {
     Widget::OnPress();
     if (!ShowBar) return;
+    if (Horizontal && MaxScrollX() > .5f) {
+        D2D1_RECT_F th = HThumbRect();
+        if (y >= th.top - 2.f && y <= th.bottom + 2.f && x >= th.left && x < th.right) {
+            draggingH_ = true;
+            grab_ = x - th.left;
+            TargetX = ScrollX;
+            barHold_ = .9f;
+            return;
+        }
+    }
     D2D1_RECT_F th = ThumbRect();
     if (x >= th.left - 2.f && x <= th.right + 2.f && y >= th.top && y < th.bottom) {
         draggingBar_ = true;
@@ -430,7 +496,21 @@ void ScrollView::OnPressAt(float x, float y) {
     }
 }
 
-void ScrollView::OnDrag(float, float y) {
+void ScrollView::OnDrag(float x, float y) {
+    if (draggingH_) {
+        D2D1_RECT_F tr = HTrackRect();
+        D2D1_RECT_F th = HThumbRect();
+        float travel = (tr.right - tr.left) - (th.right - th.left);
+        if (travel <= 1.f) return;
+        float left = x - grab_;
+        float r = std::clamp((left - tr.left) / travel, 0.f, 1.f);
+        ScrollX = TargetX = r * MaxScrollX();
+        velX_ = 0.f;
+        LayoutChildren();
+        barHold_ = .9f;
+        AnimDirty = true;
+        return;
+    }
     if (!draggingBar_) return;
     D2D1_RECT_F tr = TrackRect();
     D2D1_RECT_F th = ThumbRect();
@@ -439,6 +519,7 @@ void ScrollView::OnDrag(float, float y) {
     float top = y - grab_;
     float r = std::clamp((top - tr.top) / travel, 0.f, 1.f);
     ScrollY = TargetY = r * MaxScroll();
+    velY_ = 0.f;
     LayoutChildren();
     barHold_ = .9f;
     AnimDirty = true;
@@ -447,6 +528,7 @@ void ScrollView::OnDrag(float, float y) {
 void ScrollView::OnRelease(bool) {
     Widget::OnRelease(true);
     draggingBar_ = false;
+    draggingH_ = false;
 }
 
 CursorShape ScrollView::CursorAt(float, float) const { return CursorShape::Arrow; }
@@ -470,13 +552,40 @@ D2D1_RECT_F ScrollView::ThumbRect() const {
     return D2D1_RECT_F{ x, y, x + w, y + hh };
 }
 
+D2D1_RECT_F ScrollView::HThumbRect() const {
+    D2D1_RECT_F tr = HTrackRect();
+    float trackW = tr.right - tr.left;
+    float cw = ContentWidth();
+    float vw = ViewWidth();
+    float maxS = MaxScrollX();
+    float w = 2.f + (BarW - 2.f) * aBar;
+    float ww = cw > 0.f ? trackW * (vw / cw) : trackW;
+    ww = std::clamp(ww, 24.f, trackW);
+    float x = tr.left + (maxS > .5f ? (ScrollX / maxS) * (trackW - ww) : 0.f);
+    float y = tr.bottom - 2.f - w;
+    return D2D1_RECT_F{ x, y, x + ww, y + w };
+}
+
+D2D1_RECT_F ScrollView::HTrackRect() const {
+    D2D1_RECT_F in = Content();
+    return D2D1_RECT_F{ in.left + 2.f, fr_.bottom - PB + 2.f, in.right - 2.f, fr_.bottom - 2.f };
+}
+
 void ScrollView::Paint(PaintCtx& ctx) {
-    if (!Visible || !ShowBar || MaxScroll() <= .5f) return;
-    // 静止时也是一条 2px 细线（alpha 压低），悬停/滚动时加粗到 BarW
-    D2D1_RECT_F th = ThumbRect();
-    D2D1_COLOR_F c = ctx.t.text3;
-    c.a = .30f + .30f * aBar;
-    ctx.g.RoundRect(th, (th.right - th.left) * .5f, c);
+    if (!Visible || !ShowBar) return;
+    if (MaxScroll() > .5f) {
+        // 静止时也是一条 2px 细线（alpha 压低），悬停/滚动时加粗到 BarW
+        D2D1_RECT_F th = ThumbRect();
+        D2D1_COLOR_F c = ctx.t.text3;
+        c.a = .30f + .30f * aBar;
+        ctx.g.RoundRect(th, (th.right - th.left) * .5f, c);
+    }
+    if (Horizontal && MaxScrollX() > .5f) {
+        D2D1_RECT_F th = HThumbRect();
+        D2D1_COLOR_F c = ctx.t.text3;
+        c.a = .30f + .30f * aBar;
+        ctx.g.RoundRect(th, (th.bottom - th.top) * .5f, c);
+    }
 }
 
 } // namespace vcui

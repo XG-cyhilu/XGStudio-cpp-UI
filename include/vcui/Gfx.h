@@ -54,11 +54,32 @@ struct VCUI_API Gfx {
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> rt;           // = dc，绘制入口（兼容旧代码）
     std::unordered_map<int, Microsoft::WRL::ComPtr<IDWriteTextFormat>> fmts;
     std::unordered_map<uint32_t, Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>> brushes;
-    // 文本布局缓存：字符串 + 格式 → IDWriteTextLayout，避免每帧重新 shaping
-    std::unordered_map<uint64_t, Microsoft::WRL::ComPtr<IDWriteTextLayout>> layouts;
+    // 文本布局缓存：字符串 + 格式 → IDWriteTextLayout，避免每帧重新 shaping。
+    // 带原文与参数校验：哈希碰撞时不会画出别的文字；超上限按最久未用淘汰，不再整表清空。
+    struct TextCacheEntry {
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> lay;
+        std::wstring text;
+        std::wstring family;
+        float px = 0.f;
+        int weight = 0;
+        int ha = 0, va = 0;
+        bool wrap = false, trim = false;
+        int maxW = 0, maxH = 0;
+        uint64_t tick = 0;
+    };
+    std::unordered_map<uint64_t, TextCacheEntry> layouts;
+    uint64_t layoutTick_ = 0;
+    IDWriteTextLayout* CachedLayout(const std::wstring& s, float px, int weight,
+                                    const wchar_t* family, HAlign ha, VAlign va,
+                                    float maxWidth, float maxHeight, bool wrap, bool trim);
     std::unordered_map<uint64_t, Microsoft::WRL::ComPtr<ID2D1Bitmap>> shadowCache;
+    // 裁剪栈：0 = 轴对齐矩形，1 = 圆角几何遮罩（需要 layer）。
+    std::vector<uint8_t> clipStack_;
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Layer>> clipLayers_;
     int clipDepth = 0;
     float dpi_ = 96.f;
+    // 正文字体族。由 Surface 从 Metrics.family 同步过来，换字体不用改控件代码。
+    std::wstring family = L"Microsoft YaHei";
     float alpha = 1.f;    // 全局不透明度（弹层淡入用），作用在画笔上
     // 局部重绘裁剪：PaintTree 跳过与脏区不相交的子树，省掉画了又裁掉的开销
     bool cullOn = false;
@@ -104,6 +125,8 @@ struct VCUI_API Gfx {
                  bool filled = false);
 
     void PushClip(D2D1_RECT_F rc);
+    // 圆角裁剪：圆角元素（头像 / 图片 / 卡片内容）用几何遮罩，radius<=0 时等价于 PushClip。
+    void PushClipRound(D2D1_RECT_F rc, float radius);
     void PopClip();
 
     void Text(D2D1_RECT_F rc, const std::wstring& s, float px, int weight, D2D1_COLOR_F c,

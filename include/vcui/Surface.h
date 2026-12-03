@@ -114,6 +114,7 @@ private:
     void Tick(float dt);
     void UpdateCursor(float x, float y);
     Widget* HitAt(float x, float y, bool* inOverlay = nullptr);
+    Widget* FindAccessKey(Widget* w, wchar_t key) const;
     void CollectFocusable(Widget* w, std::vector<Widget*>& out);
     void CycleFocus(bool back);
     // 键盘焦点移到屏幕外时，让最近的滚动祖先把它滚进来
@@ -144,6 +145,8 @@ private:
     bool focusVisible_ = false;           // 焦点环只在"键盘焦点"时显示：鼠标点出来的焦点不画
     bool destroyed_ = false;              // 已收到 WM_DESTROY（析构时别再 DestroyWindow）
     bool mouseDown_ = false;
+    bool trackingMouse_ = false;          // 已申请 WM_MOUSELEAVE
+    bool suppressClick_ = false;          // 双击的第二下：抬起时不要再按单击处理
     float downX_ = 0.f, downY_ = 0.f;
     bool dragging_ = false;
     std::shared_ptr<Widget> tip_;          // 当前提示气泡（覆盖层）

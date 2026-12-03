@@ -19,9 +19,14 @@
 #include "vcui/Surface.h"
 #include <algorithm>
 #include <cmath>
+#include <cwctype>
 #include <imm.h>
 
 namespace vcui {
+
+namespace {
+void SetClipText(HWND hwnd, const std::wstring& s);   // 定义在 Input 段，前面先用一下
+}
 
 // ---------------- Label ----------------
 
@@ -31,7 +36,7 @@ D2D1_SIZE_F Label::Desired(float availW, float availH) {
     float h = H > 0 ? H : (LineHeight > 0.f ? LineHeight : LineH(Size));
     // Wrap 且宽度已定：按实际排版的行数算高，多行文本才不会被压成一行
     if (W > 0 && Wrap && GFX) {
-        if (auto lay = GFX->Layout(Text, Size, Weight, L"Microsoft YaHei", Align, VAlignMode, W,
+        if (auto lay = GFX->Layout(Text, Size, Weight, GFX->family.c_str(), Align, VAlignMode, W,
                                    4096.f, true)) {
             DWRITE_TEXT_METRICS tm{};
             lay->GetMetrics(&tm);
@@ -44,10 +49,80 @@ D2D1_SIZE_F Label::Desired(float availW, float availH) {
 void Label::Paint(PaintCtx& ctx) {
     if (!Visible || Text.empty()) return;
     D2D1_COLOR_F col = Color.a > 0.f ? Color : ctx.t.wz;
+
+    // 选区画在文字底下：单行、按字符宽度量（Label 通常很短，够用）
+    if (Selectable && !Wrap && selA_ >= 0 && selB_ >= 0) {
+        int lo = std::min(selA_, selB_), hi = std::max(selA_, selB_);
+        if (lo != hi) {
+            float x0 = TextOriginX();
+            float lh = LineHeight > 0.f ? LineHeight : LineH(Size);
+            float top = fr_.top;
+            if (VAlignMode == VAlign::Middle) top += (fr_.bottom - fr_.top - lh) * .5f;
+            else if (VAlignMode == VAlign::Bottom) top += (fr_.bottom - fr_.top - lh);
+            D2D1_RECT_F r{ x0 + Tw(Text.substr(0, (size_t)lo), Size, Weight), top - 1.f,
+                           x0 + Tw(Text.substr(0, (size_t)hi), Size, Weight), top + lh + 1.f };
+            ctx.g.FillRect(r, A(ctx.t.accent, .28f));
+        }
+    }
+
     if (Ellipsis) {
         ctx.g.TextTrim(fr_, Text, Size, Weight, col, Align, VAlignMode);
     } else {
         ctx.g.Text(fr_, Text, Size, Weight, col, Align, VAlignMode, Wrap);
+    }
+}
+
+float Label::TextOriginX() const {
+    float tw = Tw(Text, Size, Weight);
+    float w = fr_.right - fr_.left;
+    if (Align == HAlign::Center) return fr_.left + (w - tw) * .5f;
+    if (Align == HAlign::Right) return fr_.right - tw;
+    return fr_.left;
+}
+
+int Label::IndexAtX(float x) const {
+    float x0 = TextOriginX();
+    int best = 0;
+    float bestD = 1e9f;
+    for (int i = 0; i <= (int)Text.size(); ++i) {
+        float d = std::abs(x0 + Tw(Text.substr(0, (size_t)i), Size, Weight) - x);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+void Label::OnPressAt(float x, float) {
+    if (!Selectable || Wrap) return;
+    Widget::OnPress();
+    selA_ = selB_ = IndexAtX(x);
+    dragAnchor_ = selA_;
+}
+
+void Label::OnDrag(float x, float) {
+    if (!Selectable || Wrap || dragAnchor_ < 0) return;
+    selB_ = IndexAtX(x);
+}
+
+void Label::OnDoubleClickAt(float, float) {
+    if (!Selectable || Wrap) return;
+    selA_ = 0;
+    selB_ = (int)Text.size();
+}
+
+void Label::OnKeyDown(int vk) {
+    if (!Selectable || Wrap) return;
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (ctrl && vk == 'C') {
+        if (selA_ >= 0 && selB_ >= 0 && selA_ != selB_) {
+            int lo = std::min(selA_, selB_), hi = std::max(selA_, selB_);
+            SetClipText(Host ? Host->Hwnd() : nullptr, Text.substr((size_t)lo, (size_t)(hi - lo)));
+        }
+        return;
+    }
+    if (ctrl && vk == 'A') {
+        selA_ = 0;
+        selB_ = (int)Text.size();
+        if (Host) Host->InvalidateRectD(fr_);
     }
 }
 
@@ -238,6 +313,34 @@ void Switch::OnKeyDown(int vk) {
 
 // ---------------- Input ----------------
 
+namespace {
+void SetClipText(HWND hwnd, const std::wstring& s) {
+    if (!OpenClipboard(hwnd)) return;
+    EmptyClipboard();
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (s.size() + 1) * sizeof(wchar_t));
+    if (mem) {
+        void* p = GlobalLock(mem);
+        memcpy(p, s.c_str(), (s.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(mem);
+        SetClipboardData(CF_UNICODETEXT, mem);
+    }
+    CloseClipboard();
+}
+
+std::wstring GetClipText(HWND hwnd) {
+    std::wstring out;
+    if (!OpenClipboard(hwnd)) return out;
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+        if (const wchar_t* p = (const wchar_t*)GlobalLock(h)) {
+            out.assign(p);
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+    return out;
+}
+} // namespace
+
 Input::Input() {
     H = 34.f;
     W = -1.f;   // 由布局决定宽度（单行时自然宽 240）
@@ -266,6 +369,66 @@ void Input::ClampCaret() {
     if (SelAnchor > n) SelAnchor = n;
 }
 
+std::wstring Input::Display() const {
+    if (!Password) return Text;
+    return std::wstring(Text.size(), L'\x25CF');   // 等长圆点：光标 / 选区位置跟原文一一对应
+}
+
+void Input::PushUndo(bool typing) {
+    unsigned long long now = GetTickCount64();
+    // 连续打字 700ms 内合并成一步，避免 Ctrl+Z 退一个字符一个字
+    if (typing && lastEditTyping_ && now - lastEditMs_ < 700 && !undoStack_.empty()) {
+        lastEditMs_ = now;
+        return;
+    }
+    undoStack_.push_back(Text);
+    if (undoStack_.size() > 64) undoStack_.erase(undoStack_.begin());
+    redoStack_.clear();
+    lastEditTyping_ = typing;
+    lastEditMs_ = now;
+}
+
+void Input::Undo() {
+    if (ReadOnly || undoStack_.empty()) return;
+    redoStack_.push_back(Text);
+    Text = undoStack_.back();
+    undoStack_.pop_back();
+    Caret = SelAnchor = (int)Text.size();
+    lastEditTyping_ = false;
+    ClampCaret();
+    if (Changed) Changed(Text);
+}
+
+void Input::Redo() {
+    if (ReadOnly || redoStack_.empty()) return;
+    undoStack_.push_back(Text);
+    Text = redoStack_.back();
+    redoStack_.pop_back();
+    Caret = SelAnchor = (int)Text.size();
+    lastEditTyping_ = false;
+    ClampCaret();
+    if (Changed) Changed(Text);
+}
+
+bool Input::IsWordChar(wchar_t c) {
+    return std::iswalnum(c) != 0 || c == L'_';
+}
+
+int Input::WordLeft(int pos) const {
+    int i = std::min(pos, (int)Text.size());
+    while (i > 0 && !IsWordChar(Text[i - 1])) --i;
+    while (i > 0 && IsWordChar(Text[i - 1])) --i;
+    return i;
+}
+
+int Input::WordRight(int pos) const {
+    int i = std::max(0, pos);
+    int n = (int)Text.size();
+    while (i < n && !IsWordChar(Text[i])) ++i;
+    while (i < n && IsWordChar(Text[i])) ++i;
+    return i;
+}
+
 void Input::DelSelection() {
     int lo = SelLo(), hi = SelHi();
     if (lo == hi) return;
@@ -279,10 +442,11 @@ int Input::PosFromX(float x) {
     float pad = 12.f;
     float rel = x - (fr_.left + pad);
     if (rel <= 0.f) return 0;
+    std::wstring vis = Display();
     int best = 0;
     float bestD = 1e9f;
-    for (int i = 0; i <= (int)Text.size(); ++i) {
-        float w = Tw(Text.substr(0, (size_t)i), 14.f, 400);
+    for (int i = 0; i <= (int)vis.size(); ++i) {
+        float w = Tw(vis.substr(0, (size_t)i), 14.f, 400);
         float d = std::abs(w - rel);
         if (d < bestD) { bestD = d; best = i; }
     }
@@ -307,6 +471,7 @@ void Input::Paint(PaintCtx& ctx) {
     float pad = 12.f;
     D2D1_RECT_F tr{ fr_.left + pad, fr_.top, fr_.right - pad, fr_.bottom };
     float textY = fr_.top + ((fr_.bottom - fr_.top) - LineH(m.fBody)) * .5f;
+    std::wstring vis = Display();
 
     if (Text.empty() && !Placeholder.empty() && comp_.empty()) {
         ctx.g.Text(tr, Placeholder, m.fBody, 400, t.text2, HAlign::Left, VAlign::Middle);
@@ -314,18 +479,18 @@ void Input::Paint(PaintCtx& ctx) {
 
     // 选区
     int lo = SelLo(), hi = SelHi();
-    if (lo != hi && !Text.empty()) {
-        float x1 = tr.left + Tw(Text.substr(0, (size_t)lo), m.fBody, 400);
-        float x2 = tr.left + Tw(Text.substr(0, (size_t)hi), m.fBody, 400);
+    if (lo != hi && !vis.empty()) {
+        float x1 = tr.left + Tw(vis.substr(0, (size_t)lo), m.fBody, 400);
+        float x2 = tr.left + Tw(vis.substr(0, (size_t)hi), m.fBody, 400);
         ctx.g.FillRect(D2D1_RECT_F{ x1, textY - 2.f, x2, textY + LineH(m.fBody) + 2.f },
                        A(t.accent, .28f));
     }
 
-    if (!Text.empty())
-        ctx.g.Text(tr, Text, m.fBody, 400, t.wz, HAlign::Left, VAlign::Middle);
+    if (!vis.empty())
+        ctx.g.Text(tr, vis, m.fBody, 400, ReadOnly ? t.text2 : t.wz, HAlign::Left, VAlign::Middle);
 
     // 输入法组合串（带下划线）
-    float caretX = tr.left + Tw(Text.substr(0, (size_t)Caret), m.fBody, 400);
+    float caretX = tr.left + Tw(vis.substr(0, (size_t)Caret), m.fBody, 400);
     if (!comp_.empty()) {
         ctx.g.Text(D2D1_RECT_F{ caretX, fr_.top, tr.right, fr_.bottom }, comp_, m.fBody, 600,
                    t.wz, HAlign::Left, VAlign::Middle);
@@ -352,15 +517,20 @@ void Input::OnFocus(bool on) {
 }
 
 void Input::OnChar(wchar_t c) {
-    if (c < 32) return;
+    if (c < 32 || ReadOnly) return;
     if (imeActive_) return;   // 组合中的字符由 WM_IME_COMPOSITION 处理
+    if (MaxLength > 0) {
+        int keep = (int)Text.size() - (SelHi() - SelLo());
+        if (keep >= MaxLength) return;
+    }
+    PushUndo(true);
     DelSelection();
-    undo_ = Text;
     Text.insert(Text.begin() + Caret, c);
     ++Caret;
     SelAnchor = Caret;
     blinkT_ = 0.f;
     blinkOn_ = true;
+    lastEditMs_ = GetTickCount64();
     if (Changed) Changed(Text);
 }
 
@@ -377,69 +547,79 @@ void Input::OnKeyDown(int vk) {
             return;
         case 'C': {
             int lo = SelLo(), hi = SelHi();
-            if (lo == hi) return;
-            std::wstring sel = Text.substr(lo, hi - lo);
-            if (OpenClipboard(Host ? Host->Hwnd() : nullptr)) {
-                EmptyClipboard();
-                HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (sel.size() + 1) * sizeof(wchar_t));
-                if (mem) {
-                    void* p = GlobalLock(mem);
-                    memcpy(p, sel.c_str(), (sel.size() + 1) * sizeof(wchar_t));
-                    GlobalUnlock(mem);
-                    SetClipboardData(CF_UNICODETEXT, mem);
-                }
-                CloseClipboard();
-            }
+            if (lo != hi) SetClipText(Host ? Host->Hwnd() : nullptr, Text.substr(lo, hi - lo));
             return;
         }
         case 'X': {
             int lo = SelLo(), hi = SelHi();
             if (lo == hi) return;
-            std::wstring sel = Text.substr(lo, hi - lo);
-            if (OpenClipboard(Host ? Host->Hwnd() : nullptr)) {
-                EmptyClipboard();
-                HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (sel.size() + 1) * sizeof(wchar_t));
-                if (mem) {
-                    void* p = GlobalLock(mem);
-                    memcpy(p, sel.c_str(), (sel.size() + 1) * sizeof(wchar_t));
-                    GlobalUnlock(mem);
-                    SetClipboardData(CF_UNICODETEXT, mem);
-                }
-                CloseClipboard();
-            }
-            undo_ = Text;
+            if (ReadOnly) return;                 // 只读：可以复制，不能剪切
+            SetClipText(Host ? Host->Hwnd() : nullptr, Text.substr(lo, hi - lo));
+            PushUndo(false);
             DelSelection();
-            if (Changed) Changed(Text);
             return;
         }
         case 'V': {
-            if (!OpenClipboard(Host ? Host->Hwnd() : nullptr)) return;
-            if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
-                const wchar_t* p = (const wchar_t*)GlobalLock(h);
-                if (p) {
-                    std::wstring add(p);
-                    // 去掉换行，单行输入
-                    for (auto& ch : add) if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
-                    undo_ = Text;
-                    DelSelection();
-                    Text.insert(Caret, add);
-                    Caret += (int)add.size();
-                    SelAnchor = Caret;
-                    if (Changed) Changed(Text);
-                    GlobalUnlock(h);
-                }
+            if (ReadOnly) return;
+            std::wstring add = GetClipText(Host ? Host->Hwnd() : nullptr);
+            if (add.empty()) return;
+            for (auto& ch : add)                    // 单行输入：换行/制表压成空格
+                if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
+            if (MaxLength > 0) {
+                int room = MaxLength - ((int)Text.size() - (SelHi() - SelLo()));
+                if (room <= 0) return;
+                if ((int)add.size() > room) add.resize((size_t)room);
             }
-            CloseClipboard();
+            PushUndo(false);
+            DelSelection();
+            Text.insert(Caret, add);
+            Caret += (int)add.size();
+            SelAnchor = Caret;
+            if (Changed) Changed(Text);
             return;
         }
         case 'Z':
-            if (!undo_.empty()) {
-                Text = undo_;
-                undo_.clear();
-                Caret = (int)Text.size();
-                SelAnchor = Caret;
-                if (Changed) Changed(Text);
+            if (shift) Redo(); else Undo();
+            return;
+        case 'Y':
+            Redo();
+            return;
+        case VK_LEFT:
+        case VK_RIGHT: {
+            int to = (vk == VK_LEFT) ? WordLeft(Caret) : WordRight(Caret);
+            Caret = to;
+            if (!shift) SelAnchor = Caret;
+            return;
+        }
+        case VK_BACK:
+        case VK_DELETE:
+            if (ReadOnly) return;
+            PushUndo(false);
+            if (SelLo() != SelHi()) {
+                DelSelection();
+            } else if (vk == VK_BACK) {
+                int to = WordLeft(Caret);
+                if (to < Caret) {
+                    Text.erase(Text.begin() + to, Text.begin() + Caret);
+                    Caret = to;
+                    SelAnchor = to;
+                    if (Changed) Changed(Text);
+                }
+            } else {
+                int to = WordRight(Caret);
+                if (to > Caret) {
+                    Text.erase(Text.begin() + Caret, Text.begin() + to);
+                    if (Changed) Changed(Text);
+                }
             }
+            return;
+        case VK_HOME:
+            Caret = 0;
+            if (!shift) SelAnchor = Caret;
+            return;
+        case VK_END:
+            Caret = (int)Text.size();
+            if (!shift) SelAnchor = Caret;
             return;
         default: break;
         }
@@ -447,15 +627,25 @@ void Input::OnKeyDown(int vk) {
 
     switch (vk) {
     case VK_BACK:
-        undo_ = Text;
-        if (SelLo() != SelHi()) { DelSelection(); }
-        else if (Caret > 0) { Text.erase(Text.begin() + (Caret - 1)); --Caret; SelAnchor = Caret; }
+        if (ReadOnly) return;
+        PushUndo(false);
+        if (SelLo() != SelHi()) {
+            DelSelection();
+        } else if (Caret > 0) {
+            Text.erase(Text.begin() + (Caret - 1));
+            --Caret;
+            SelAnchor = Caret;
+        }
         if (Changed) Changed(Text);
         break;
     case VK_DELETE:
-        undo_ = Text;
-        if (SelLo() != SelHi()) { DelSelection(); }
-        else if (Caret < (int)Text.size()) { Text.erase(Text.begin() + Caret); }
+        if (ReadOnly) return;
+        PushUndo(false);
+        if (SelLo() != SelHi()) {
+            DelSelection();
+        } else if (Caret < (int)Text.size()) {
+            Text.erase(Text.begin() + Caret);
+        }
         if (Changed) Changed(Text);
         break;
     case VK_LEFT:
@@ -491,6 +681,16 @@ void Input::OnClickAt(float x, float) {
     blinkOn_ = true;
 }
 
+void Input::OnDoubleClickAt(float x, float) {
+    // 第二下按词选中；再点一下（第三次）Surface 仍按单击处理，会落回光标
+    Caret = PosFromX(x);
+    SelAnchor = WordLeft(Caret);
+    Caret = WordRight(Caret);
+    dragAnchor_ = SelAnchor;
+    blinkT_ = 0.f;
+    blinkOn_ = true;
+}
+
 void Input::OnDrag(float x, float) {
     if (dragAnchor_ < 0) return;
     SelAnchor = dragAnchor_;
@@ -505,9 +705,9 @@ bool Input::OnImeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         comp_.clear();
         imeActive_ = true;
         if (imc) {
-            // 候选窗跟随光标
+            // 候选窗跟随光标（密码模式也按显示串算，别让候选窗跑到字尾）
             float pad = 12.f;
-            float x = fr_.left + pad + Tw(Text.substr(0, (size_t)Caret), 14.f, 400);
+            float x = fr_.left + pad + Tw(Display().substr(0, (size_t)Caret), 14.f, 400);
             float y = fr_.top + (fr_.bottom - fr_.top);
             COMPOSITIONFORM cf{};
             cf.dwStyle = CFS_POINT;
@@ -535,12 +735,27 @@ bool Input::OnImeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (n > 0) {
                 std::wstring res((size_t)n / sizeof(wchar_t), L'\0');
                 ImmGetCompositionStringW(imc, GCS_RESULTSTR, res.data(), n);
-                undo_ = Text;
-                DelSelection();
-                Text.insert(Caret, res);
-                Caret += (int)res.size();
-                SelAnchor = Caret;
-                if (Changed) Changed(Text);
+                if (!ReadOnly) {
+                    if (MaxLength > 0) {
+                        int room = MaxLength - ((int)Text.size() - (SelHi() - SelLo()));
+                        if (room > 0) {
+                            if ((int)res.size() > room) res.resize((size_t)room);
+                            PushUndo(true);
+                            DelSelection();
+                            Text.insert(Caret, res);
+                            Caret += (int)res.size();
+                            SelAnchor = Caret;
+                            if (Changed) Changed(Text);
+                        }
+                    } else {
+                        PushUndo(true);
+                        DelSelection();
+                        Text.insert(Caret, res);
+                        Caret += (int)res.size();
+                        SelAnchor = Caret;
+                        if (Changed) Changed(Text);
+                    }
+                }
             }
             comp_.clear();
         }
