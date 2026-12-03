@@ -256,7 +256,7 @@ rich->Runs = {
 | `VBox(gap)` / `HBox(gap)` | 一维栈；主轴按 `Basis`/内容取值，剩余空间按 `Grow` 分配；交叉轴 `Cross = Start/Center/End/Stretch`（默认 Stretch） |
 | `Card` | 底色 + 圆角 + 描边 + 投影，`Shadow` / `Border` / `Radius` / `Fill` 可关 |
 | `Grid(cols, gap)` | 等宽网格，行高取该行最高的子项（信息卡、磁贴布局） |
-| `ScrollView` | 单子项滚动；纵向默认，`Horizontal=true` 时支持横向（Shift+滚轮 / 触控板横滑，底部滑块）；滚轮一格 48px 直接落位、松手即停（无惯性甩动），**自带自绘滚动条**（静默 2px，悬停/滚动时变粗，可拖拽） |
+| `ScrollView` | 单子项滚动；纵向默认，`Horizontal=true` 时支持横向（Shift+滚轮 / 触控板横滑，底部滑块）；滚轮一格 48px、85ms 平滑跟随但**没有惯性甩动**，**自带自绘滚动条**（静默 2px，悬停/滚动时变粗，可拖拽） |
 | `VirtualList` | **虚拟列表**：数据上万条也只实例化视口里那几行，滚走立即回收给下面的行复用（见下节） |
 | `Absolute` | 子项用 `X/Y/W/H` 绝对定位 |
 | `Spacer(size)` / `Divider()` | 留白（`size=0` 时 `Grow=1` 撑满）/ 1px 分隔线（`Vertical` 可竖排） |

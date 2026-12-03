@@ -417,25 +417,21 @@ bool ScrollView::Update(float dt) {
 }
 
 void ScrollView::OnWheel(float dy, float, float) {
-    // 一格 = 48px，直接落位；没有惯性，松手就停在当前位置。
-    float next = std::clamp(ScrollY - dy * 48.f, 0.f, MaxScroll());
+    // 一格 = 48px；只改目标值，保留 85ms 平滑跟随，但没有速度/惯性，不会甩过头。
+    float next = std::clamp(TargetY - dy * 48.f, 0.f, MaxScroll());
     barHold_ = .9f;
-    if (next == ScrollY) return;
-    ScrollY = TargetY = next;
-    LayoutChildren();
-    AnimDirty = true;
-    if (Host) Host->InvalidateRectD(fr_);
+    if (next == TargetY && ScrollY == TargetY) return;
+    TargetY = next;
+    if (Host) { Host->PlayAnim(); Host->InvalidateRectD(fr_); }
 }
 
 void ScrollView::OnHWheel(float dx, float, float) {
     if (!Horizontal) { OnWheel(dx, 0, 0); return; }
-    float next = std::clamp(ScrollX - dx * 48.f, 0.f, MaxScrollX());
+    float next = std::clamp(TargetX - dx * 48.f, 0.f, MaxScrollX());
     barHold_ = .9f;
-    if (next == ScrollX) return;
-    ScrollX = TargetX = next;
-    LayoutChildren();
-    AnimDirty = true;
-    if (Host) Host->InvalidateRectD(fr_);
+    if (next == TargetX && ScrollX == TargetX) return;
+    TargetX = next;
+    if (Host) { Host->PlayAnim(); Host->InvalidateRectD(fr_); }
 }
 
 void ScrollView::OnKeyDown(int vk) {
