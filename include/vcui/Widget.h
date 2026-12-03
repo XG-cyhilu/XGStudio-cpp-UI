@@ -134,6 +134,8 @@ public:
     bool Inside(float x, float y) const { return HitTest(x, y); }
 
     virtual void OnHover(bool) {}
+    // 鼠标在控件内移动（每次 WM_MOUSEMOVE，热点控件收到；用于逐行高亮）
+    virtual void OnMouseMoveAt(float /*x*/, float /*y*/) {}
     virtual void OnPress() { Press = true; }
     // 带坐标的按下回调：拖拽类控件（滚动条、滑块）靠它判断"按在哪儿"
     virtual void OnPressAt(float /*x*/, float /*y*/) { OnPress(); }

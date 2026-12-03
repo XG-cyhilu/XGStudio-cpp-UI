@@ -41,6 +41,7 @@ set(VCUI_SOURCES
     src/VirtualList.cpp
     src/Controls.cpp
     src/Controls.More.cpp
+    src/Controls.Extra.cpp
     src/ColorPicker.cpp
     src/Loading.cpp
     src/Svg.cpp
@@ -73,7 +74,7 @@ if (VCUI_STATIC_RUNTIME)
     target_compile_options(vcui PRIVATE /MT)
 endif()
 
-target_link_libraries(vcui PUBLIC d2d1 d3d11 dxgi dxguid dwrite dwmapi uxtheme user32 gdi32 ole32 imm32)
+target_link_libraries(vcui PUBLIC d2d1 d3d11 dxgi dxguid dwrite dwmapi uxtheme user32 gdi32 ole32 imm32 windowscodecs)
 
 set_target_properties(vcui PROPERTIES
     CXX_STANDARD 17
@@ -106,6 +107,11 @@ if (VCUI_BUILD_DEMO)
     add_executable(VCUITokenCheck tools/tokencheck.cpp)
     target_link_libraries(VCUITokenCheck PRIVATE VCUI::vcui)
     target_compile_options(VCUITokenCheck PRIVATE /utf-8 /W3)
+
+    # 离屏渲染自检：D3D11 + D2D 设备上下文画到纹理，输出 PNG，不创建窗口
+    add_executable(VCUIRenderCheck tools/rendercheck.cpp)
+    target_link_libraries(VCUIRenderCheck PRIVATE VCUI::vcui d3d11 dxgi d2d1 dwrite windowscodecs)
+    target_compile_options(VCUIRenderCheck PRIVATE /utf-8 /W3)
 endif()
 
 # ---- 安装 / 导出，供 find_package(VCUI) 使用 ----

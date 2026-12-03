@@ -533,4 +533,434 @@ private:
     void SyncNav();
 };
 
+// ---------------- TextArea ----------------
+// 多行输入：自动换行、竖向滚动、双击选词、多级撤销、IME 组合串跟随光标。
+class VCUI_API TextArea : public Widget {
+public:
+    std::wstring Text;
+    std::wstring Placeholder;
+    float FontSize = 14.f;
+    int Weight = 400;
+    float MinHeight = 96.f;
+    float Padding = 10.f;          // 文本四周内边距
+    bool ReadOnly = false;
+    int MaxLength = 0;
+    int Caret = 0;
+    int SelAnchor = 0;
+
+    TextArea();
+    explicit TextArea(std::wstring placeholder);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    bool Update(float dt) override;
+    bool Focusable() const override { return true; }
+    CursorShape CursorAt(float, float) const override { return CursorShape::IBeam; }
+    bool WantsWheel() const override { return true; }
+    void OnWheel(float dy, float x, float y) override;
+    void OnFocus(bool on) override;
+    void OnChar(wchar_t c) override;
+    void OnKeyDown(int vk) override;
+    void OnClickAt(float x, float y) override;
+    void OnDoubleClickAt(float x, float y) override;
+    void OnDrag(float x, float y) override;
+    bool OnImeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) override;
+    bool ImeComposing() const { return imeActive_; }
+    void ToggleCaret() { blinkOn_ = !blinkOn_; AnimDirty = true; }
+
+    std::function<void(const std::wstring&)> Changed;
+
+private:
+    std::wstring comp_;
+    bool imeActive_ = false;
+    float scroll_ = 0.f, targetScroll_ = 0.f;
+    float blinkT_ = 0.f;
+    bool blinkOn_ = true;
+    int dragAnchor_ = -1;
+    std::vector<std::wstring> undoStack_, redoStack_;
+    unsigned long long lastEditMs_ = 0;
+    bool lastEditTyping_ = false;
+
+    IDWriteTextLayout* Lay(float width) const;
+    float ContentH() const;
+    float ViewH() const;
+    int SelLo() const { return Caret < SelAnchor ? Caret : SelAnchor; }
+    int SelHi() const { return Caret < SelAnchor ? SelAnchor : Caret; }
+    void ClampCaret();
+    void DelSelection();
+    void PushUndo(bool typing);
+    void Undo();
+    void Redo();
+    static bool IsWordChar(wchar_t c);
+    int WordLeft(int pos) const;
+    int WordRight(int pos) const;
+    int PosFromPoint(float x, float y) const;
+    void MoveLine(int dir, bool extend);
+    void LineEdge(bool end, bool extend);
+    void EnsureCaretVisible();
+};
+
+// ---------------- 单选 / 切换 / 超链接 / 分裂按钮 ----------------
+
+class VCUI_API RadioButton : public Widget {
+public:
+    std::wstring Text;
+    bool Checked = false;
+    std::function<void(bool)> Changed;
+
+    RadioButton() { H = 32.f; Interactive = true; FocusRing = false; }
+    explicit RadioButton(std::wstring text, bool checked = false);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    bool Focusable() const override { return true; }
+    CursorShape CursorAt(float, float) const override { return CursorShape::Hand; }
+    void OnClick() override;
+    void OnKeyDown(int vk) override;
+
+private:
+    float aCheck = 0.f;
+};
+
+class VCUI_API ToggleButton : public Widget {
+public:
+    std::wstring Text;
+    std::wstring Glyph;
+    bool Checked = false;
+    bool Primary = false;
+    std::function<void(bool)> Changed;
+
+    ToggleButton() { H = 34.f; Interactive = true; }
+    explicit ToggleButton(std::wstring text, bool checked = false);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    void OnClick() override;
+    void OnKeyDown(int vk) override;
+
+private:
+    float aCheck = 0.f;
+};
+
+class VCUI_API HyperlinkButton : public Widget {
+public:
+    std::wstring Text;
+    float Size = 14.f;
+
+    HyperlinkButton() { H = 22.f; Interactive = true; FocusRing = false; }
+    explicit HyperlinkButton(std::wstring text);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    CursorShape CursorAt(float, float) const override { return CursorShape::Hand; }
+};
+
+class VCUI_API SplitButton : public Widget {
+public:
+    std::wstring Text;
+    std::wstring Glyph;                     // 主按钮可选图标
+    std::vector<std::wstring> Items;        // 下拉菜单项
+    bool Primary = false;
+    std::function<void()> Clicked;          // 点主按钮
+    std::function<void(int)> ItemChosen;    // 点菜单项
+
+    SplitButton() { H = 34.f; Interactive = true; }
+    SplitButton(std::wstring text, std::vector<std::wstring> items);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    void OnClickAt(float x, float y) override;
+
+private:
+    float SplitW() const { return 30.f; }
+};
+
+// ---------------- 菜单 ----------------
+struct MenuItem {
+    std::wstring Text;
+    std::wstring Glyph;
+    std::wstring Shortcut;
+    bool Separator = false;
+    bool Enabled = true;
+    bool Danger = false;
+};
+
+// 浮层菜单：卡片 + 行高亮 + 快捷键提示。用 Menu::Open 打开；
+// 点菜单外 / Esc 关闭；子项用 Items 平铺（支持分隔线和禁用项）。
+class VCUI_API Menu : public Widget {
+public:
+    std::vector<MenuItem> Items;
+    float MinWidth = 190.f;
+    std::function<void(int)> Chosen;
+
+    Menu();
+    explicit Menu(std::vector<MenuItem> items);
+
+    static void Open(std::shared_ptr<Menu> menu, Widget* owner, float x, float y);
+    void Close();
+    bool IsOpen() const { return open_; }
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    bool Update(float dt) override;
+    bool Focusable() const override { return true; }
+    CursorShape CursorAt(float, float) const override;
+    void OnClickAt(float x, float y) override;
+    void OnMouseMoveAt(float x, float y) override;
+    void OnHover(bool) override;
+    void OnKeyDown(int vk) override;
+
+private:
+    void Measure();
+    int RowAt(float x, float y) const;
+    void MoveSel(int dir);
+    void Activate(int index);
+    void BuildCatcher();
+
+    std::shared_ptr<Widget> catcher_;
+    Widget* owner_ = nullptr;
+    float rowH_ = 32.f, pad_ = 4.f;
+    float menuW_ = 190.f, menuH_ = 0.f;
+    int sel_ = -1;
+    float aIn_ = 0.f;
+    bool open_ = false;
+    friend class SplitButton;
+};
+
+// ---------------- 命令栏 ----------------
+struct CommandItem {
+    std::wstring Text;
+    std::wstring Glyph;
+    bool Enabled = true;
+    bool Separator = false;
+    bool Toggle = false;
+    bool Checked = false;
+};
+
+class VCUI_API CommandBar : public Widget {
+public:
+    std::vector<CommandItem> Items;
+    std::function<void(int)> Command;
+
+    CommandBar() { H = 40.f; Interactive = true; FocusRing = false; }
+    explicit CommandBar(std::vector<CommandItem> items);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    void OnClickAt(float x, float y) override;
+    void OnMouseMoveAt(float x, float y) override;
+    CursorShape CursorAt(float, float) const override;
+
+private:
+    std::vector<float> widths_;
+    void Measure();
+    int ItemAt(float x) const;
+    int hot_ = -1;
+};
+
+// ---------------- 导航视图 ----------------
+class VCUI_API NavigationView : public Widget {
+public:
+    std::vector<std::wstring> Items;
+    std::vector<std::wstring> Glyphs;       // 与 Items 对齐，可空
+    int Selected = 0;
+    bool PaneOpen = true;
+    float PaneWidth = 216.f;
+    bool ShowSearch = true;
+    std::wstring SearchPlaceholder = L"搜索";
+    std::function<void(int)> Changed;
+    std::function<std::shared_ptr<Widget>(int)> BuildPage;
+
+    NavigationView();
+    explicit NavigationView(std::vector<std::wstring> items);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void LayoutChildren() override;
+    bool Update(float dt) override;
+    void SetPage(std::shared_ptr<Widget> page);
+    void Select(int index);
+
+private:
+    void RebuildPane();
+    bool Match(const std::wstring& s, const std::wstring& filter) const;
+
+    std::shared_ptr<Widget> pane_;
+    std::shared_ptr<Widget> listHost_;
+    std::shared_ptr<Widget> content_;
+    std::shared_ptr<Input> search_;
+    std::shared_ptr<class NavGlyphButton> hamburger_;
+    std::vector<std::shared_ptr<Widget>> rows_;
+    float aPane_ = 1.f;
+    std::wstring filter_;
+};
+
+// ---------------- 表格 ----------------
+struct TableColumn {
+    std::wstring Title;
+    float Width = -1.f;          // < 0 表示弹性列，平分剩余宽度
+    HAlign Align = HAlign::Left;
+    bool Sortable = true;
+};
+
+class VCUI_API Table : public Widget {
+public:
+    std::vector<TableColumn> Columns;
+    std::vector<std::vector<std::wstring>> Rows;
+    int SortColumn = -1;
+    bool SortAsc = true;
+    int Selected = -1;
+    std::function<void(int)> RowClicked;
+    std::function<void(int, bool)> Sorted;
+
+    Table();
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void LayoutChildren() override;
+    void Paint(PaintCtx& ctx) override;
+    void OnClickAt(float x, float y) override;
+    void OnMouseMoveAt(float x, float y) override;
+    CursorShape CursorAt(float, float) const override;
+    void SetRows(std::vector<std::vector<std::wstring>> rows);
+    void Sort(int column, bool ascending);
+
+private:
+    void SyncRows();
+    void RecomputeWidths(float total);
+    int ColumnAt(float x) const;
+    int HitRow(float y) const;
+
+    std::shared_ptr<class VirtualList> list_;
+    std::vector<float> colW_;
+    float rowH_ = 36.f, headerH_ = 38.f;
+    int hotCol_ = -1;
+    friend class TableRow;
+};
+
+// ---------------- 折叠面板 / 设置卡片 ----------------
+class VCUI_API Expander : public Widget {
+public:
+    std::wstring Header;
+    std::shared_ptr<Widget> Body;
+    bool Expanded = false;
+    float HeaderH = 44.f;
+    std::function<void(bool)> Changed;
+
+    Expander();
+    explicit Expander(std::wstring header, std::shared_ptr<Widget> body = nullptr);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void LayoutChildren() override;
+    void Paint(PaintCtx& ctx) override;
+    bool Update(float dt) override;
+    bool Focusable() const override { return true; }
+    CursorShape CursorAt(float, float) const override { return CursorShape::Hand; }
+    void OnClickAt(float x, float y) override;
+    void OnKeyDown(int vk) override;
+
+private:
+    float aExp_ = 0.f;
+};
+
+class VCUI_API SettingsCard : public Widget {
+public:
+    std::wstring Title;
+    std::wstring Description;
+    std::wstring Glyph;
+    std::shared_ptr<Widget> Action;     // 右侧控件（开关 / 下拉 / 按钮）
+    bool Clickable = true;
+    std::function<void()> Clicked;
+
+    SettingsCard();
+    SettingsCard(std::wstring title, std::wstring description,
+                 std::shared_ptr<Widget> action = nullptr);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void LayoutChildren() override;
+    void Paint(PaintCtx& ctx) override;
+    bool Focusable() const override { return Clickable; }
+    CursorShape CursorAt(float, float) const override {
+        return Clickable ? CursorShape::Hand : CursorShape::Arrow;
+    }
+    void OnClick();
+};
+
+// ---------------- 图片 / 头像 ----------------
+class VCUI_API Image : public Widget {
+public:
+    enum class FitMode { Contain, Cover, Fill };
+
+    std::wstring Source;            // 本地文件路径（png/jpg/bmp/gif 首帧）
+    FitMode Fit = FitMode::Contain;
+    float Radius = 0.f;             // 圆角裁剪，0 = 直角
+    bool Async = true;              // 后台解码，解码完自动重绘
+    bool KeepAspect = true;
+
+    Image();
+    explicit Image(std::wstring source);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    bool Update(float dt) override;
+
+private:
+    struct Load;
+    std::shared_ptr<Load> load_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bmp_;
+    ID2D1DeviceContext* bmpDc_ = nullptr;
+    void EnsureSource();
+    void EnsureBitmap();
+};
+
+class VCUI_API Avatar : public Widget {
+public:
+    std::wstring Name;              // 用于取首字母
+    std::wstring Source;            // 有图片就优先显示
+    float Size = 32.f;
+    bool Circle = true;
+
+    Avatar();
+    Avatar(std::wstring name, std::wstring source);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void LayoutChildren() override;
+    void Paint(PaintCtx& ctx) override;
+
+private:
+    std::shared_ptr<Image> img_;
+    std::wstring Initials() const;
+};
+
+// ---------------- 富文本 ----------------
+struct RichRun {
+    std::wstring Text;
+    int Weight = -1;                      // -1 跟随父级
+    D2D1_COLOR_F Color{ 0, 0, 0, 0 };     // alpha=0 用主题色
+    bool Underline = false;
+    bool Link = false;
+    std::function<void()> Clicked;
+};
+
+class VCUI_API RichText : public Widget {
+public:
+    std::vector<RichRun> Runs;
+    float Size = 14.f;
+    float LineHeight = 0.f;
+    bool Wrap = true;
+    HAlign Align = HAlign::Left;
+
+    RichText() = default;
+    explicit RichText(std::vector<RichRun> runs);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    CursorShape CursorAt(float x, float y) const override;
+    void OnClickAt(float x, float y) override;
+    void OnMouseMoveAt(float x, float y) override;
+
+private:
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> Lay(float width, HAlign ha, std::wstring* joined) const;
+    std::wstring Joined() const;
+    int RunAt(float x, float y) const;
+    mutable int hoverRun_ = -1;
+};
+
 } // namespace vcui

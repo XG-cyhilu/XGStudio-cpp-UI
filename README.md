@@ -160,7 +160,7 @@ return vcui::CreateAppWindow(o);
 
 ## 控件
 
-`include/vcui/Controls.h` 一共 21 个公开类型（17 个控件 + 4 个反馈 / 窗口类），全部自绘、全部走同一套 Token/Metrics：
+`include/vcui/Controls.h` 现在有 29 个控件 + 菜单/表格的数据结构 + 4 个反馈 / 窗口类，全部自绘、全部走同一套 Token/Metrics：
 
 | 控件 | 关键字段 / 回调 |
 |---|---|
@@ -173,7 +173,22 @@ return vcui::CreateAppWindow(o);
 | `Slider` | `Value`(0..1)、`Changed(float)`；点轨道即吸附，键盘可步进 |
 | `Progress` | `Value`(0..1)，值变化带缓动；`Indeterminate = true` 切不确定态——一段 accent 在轨道里来回循环，不用手动喂进度 |
 | `Spinner` | `Size`、`Dots`、`DotScale`、`Color`（默认 accent）、`Speed`；一圈小点循环旋转，亮度按序递增形成「追尾」，`Update` 常返回 true 保证帧循环不睡 |
-| `Skeleton` | `Radius`、`Period`、`Delay`、`Base`；占位块按余弦呼吸，`Skeleton(h)` 构造时直接给高度，多条错开 `Delay` 就是波次感 || `Segmented` | `Items`、`Active`、`Changed(int)`；选中胶囊在段间滑动 |
+| `Skeleton` | `Radius`、`Period`、`Delay`、`Base`；占位块按余弦呼吸，`Skeleton(h)` 构造时直接给高度，多条错开 `Delay` 就是波次感 |
+| `Segmented` | `Items`、`Active`、`Changed(int)`；选中胶囊在段间滑动 |
+| `TextArea` | `Text`、`Placeholder`、`FontSize`、`MinHeight`、`ReadOnly`、`MaxLength`、`Caret` / `SelAnchor`、`Changed(str)`；换行、竖向滚动、拖选 / 双击选词、多级撤销、IME 组合串跟随光标 |
+| `RadioButton` | `Text`、`Checked`、`Changed(bool)`；同一父容器下自动互斥 |
+| `ToggleButton` | `Text`、`Glyph`、`Checked`、`Changed(bool)`；按下切换、选中有 accent 底 |
+| `HyperlinkButton` | `Text`、`Size`、`Clicked`；accent 色，悬停出下划线 |
+| `SplitButton` | `Text`、`Glyph`、`Items`(下拉项)、`Clicked`、`ItemChosen(int)`；右端分裂区复用 `Menu` |
+| `Menu` | `Items`（`MenuItem`：文字 / 图标 / 快捷键 / 分隔线 / 禁用 / Danger）、`Chosen(int)`；`Menu::Open(menu, owner, x, y)` 挂到 Overlay，自动避让屏幕边缘、上下翻转 |
+| `CommandBar` | `Items`（`CommandItem`：文字 / 图标 / 分隔线 / Toggle）、`Command(int)`；一条扁平命令栏，选中项 accentSoft 底 |
+| `NavigationView` | `Items`、`Glyphs`、`Selected`、`PaneOpen`、`PaneWidth`、`ShowSearch`、`Changed(int)`、`BuildPage(int)`；侧栏可折叠、搜索过滤、内容区自动换页 |
+| `Table` | `Columns`（`TableColumn`：标题 / 宽 / 对齐 / 可排序）、`Rows`、`SortColumn` / `SortAsc`、`Selected`、`RowClicked(int)`、`Sorted(int,bool)`；数据行走 `VirtualList`，列宽弹性分配，点表头排序 |
+| `Expander` | `Header`、`Body`、`Expanded`、`Changed(bool)`；高度和箭头带缓动 |
+| `SettingsCard` | `Title`、`Description`、`Glyph`、`Action`(右侧控件)、`Clickable`、`Clicked` |
+| `Image` | `Source`(本地 png/jpg/bmp/gif 首帧)、`Fit`(Contain / Cover / Fill)、`Radius`、`Async`(后台 WIC 解码 + `WM_APP` 回主线程重绘)、`KeepAspect`；解码结果按路径和文件大小戳缓存 |
+| `Avatar` | `Name`(取首字母)、`Source`(有图优先)、`Size`、`Circle`；圆形裁剪，无图时 accentSoft 底 + 首字母 |
+| `RichText` | `Runs`（`RichRun`：文字 / 字重 / 颜色 / 下划线 / Link / `Clicked`）、`Size`、`Wrap`、`Align`；用 DWrite 多区间格式，链接可点 |
 | `Badge` | `Text`、`ToneKind`（Neutral / Accent / Success / Warning / Danger） |
 | `NavItem` | `Text`、`Glyph`、`Active`、`Clicked`；**同一父容器下自动构成单选组**（点谁谁亮、兄弟熄灭） |
 | `ListRow` | `Title`、`Sub`、`Right`、`Selected`、`Clicked` |
@@ -186,6 +201,52 @@ return vcui::CreateAppWindow(o);
 | `TitleBar` | `Title`、`BtnWidth`、`ShowMinimize/Maximize/Close`、`Fill`、`OnCloseRequested`、`NavItems/NavIndex/NavCentered/NavGap/NavChanged` |
 
 ![控件展示](docs/controls-showcase.png)
+
+### 导航 / 表格 / 菜单 / 富文本怎么接
+
+```cpp
+// 导航：数据 + 懒建页；切页只重建内容区
+auto nav = std::make_shared<NavigationView>();
+nav->Items  = { L"主页", L"控件库", L"布局", L"主题" };
+nav->Selected = 1;
+nav->BuildPage = [](int i) { return MakePage(i); };   // 返回 std::shared_ptr<Widget>
+nav->ShowSearch = true;
+
+// 表格：列定义 + 字符串行；排序、选中都自带
+auto table = std::make_shared<Table>();
+table->Columns = {
+    { L"文件名", -1, HAlign::Left,  true  },   // 宽度 < 0 = 弹性列
+    { L"大小",   88, HAlign::Right, false },
+    { L"状态",   88, HAlign::Left,  true  },
+};
+table->Rows = { { L"a.cpp", L"31 KB", L"新增" }, { L"b.cpp", L"18 KB", L"编译中" } };
+table->RowClicked = [](int row) { /* … */ };
+
+// 菜单：模型 + 一次性打开，自动夹边 / 上下翻转
+auto menu = std::make_shared<Menu>();
+menu->Items = {
+    { L"新建窗口", L"\uE710", L"Ctrl+N" },
+    { L"打开项目", L"\uE8E5", L"Ctrl+O" },
+    { L"", L"", L"", true },                  // 分隔线
+    { L"删除", L"\uE74D", L"Del", false, true, true }, // Danger
+};
+Menu::Open(menu, ownerButton, x, y);
+
+// 图片：默认后台解码，解码完成用 WM_APP+1 唤回 UI 线程；离屏 / 无窗口场景设 Async=false
+auto img = std::make_shared<Image>();
+img->Source = L"D:\\pics\\cover.jpg";
+img->Fit    = Image::FitMode::Cover;
+img->Radius = 8.f;
+
+// 富文本：一段里面混粗体 / 彩色 / 可点链接
+auto rich = std::make_shared<RichText>();
+rich->Runs = {
+    { L"正文，", 400, t.text2 },
+    { L"加粗",   700, t.text2 },
+    { L"强调色，", 400, t.accent },
+    { L"链接",   400, t.accent, true, true, [] { /* open url */ } },
+};
+```
 
 ## 布局与容器
 
@@ -521,6 +582,7 @@ cmake --build .build --config Release
 | `Release\VCUIMinimal.exe` | 最小用法示例 |
 | `Release\VCUIMultiWin.exe` | 多窗口 + 共享消息循环 |
 | `Release\VCUILayoutCheck.exe` | 无窗口布局 / 入场动画自检（退出码 2 = 有问题） |
+| `Release\VCUIRenderCheck.exe` | 离屏渲染自检：D3D11 → D2D → PNG，不开窗口，产物 `.build\rendercheck.png` |
 
 CMake 选项：
 
@@ -530,7 +592,7 @@ CMake 选项：
 | `VCUI_BUILD_DEMO` | ON | 构建示例程序 |
 | `VCUI_STATIC_RUNTIME` | OFF | `/MT`，MSVC 运行时静态链接，便于单文件分发 |
 
-系统库由 `VCUI::vcui` 自动传递：`d2d1 dwrite dwmapi uxtheme user32 gdi32 ole32 imm32`。
+系统库由 `VCUI::vcui` 自动传递：`d2d1 d3d11 dxgi dwrite dwmapi uxtheme user32 gdi32 ole32 imm32 windowscodecs`（`windowscodecs` 供 `Image` 走 WIC 解码）。
 
 ### 1) 源码内嵌（推荐）
 
@@ -581,7 +643,7 @@ XGStudio-cpp-UI/
 │  ├─ Gfx.h               绘制上下文（自定义控件用）
 │  ├─ Widget.h            控件基类 / PaintCtx / 命中 / 动画
 │  ├─ Layout.h            Stack(VBox/HBox) / Card / Grid / Absolute / Divider / ScrollView
-│  ├─ Controls.h          21 个类型（控件 + 反馈层）
+│  ├─ Controls.h          29 个控件 + 菜单/表格数据结构 + 反馈层
 │  ├─ Surface.h           宿主窗口（DPI / 帧循环 / 事件路由 / 焦点 / 覆盖层）
 │  └─ App.h               AppOptions + CreateAppWindow / CreateAppSurface / RunAppLoop
 ├─ src/                   实现（不对外）
@@ -591,7 +653,8 @@ XGStudio-cpp-UI/
 │  ├─ minimal.cpp         最小用法示例
 │  └─ multiwin.cpp        多窗口 + 共享消息循环
 ├─ tools/
-│  └─ layoutcheck.cpp     无窗口布局自检：打印节点 frame 并统计越界
+│  ├─ layoutcheck.cpp     无窗口布局自检：打印节点 frame 并统计越界
+│  └─ rendercheck.cpp     离屏 D3D11/D2D 渲染自检，输出 PNG
 ├─ docs/                  README 用截图
 └─ CMakeLists.txt
 ```
@@ -619,7 +682,12 @@ XGStudio-cpp-UI/
 - `Segmented` 悬停段（`Hot`）尚未按鼠标位置计算
 - 旧页淡出 + 新页错峰入场：目前只有新页入场，旧页是硬切
 - 无障碍（UI Automation，`WM_GETOBJECT`）与文件拖放（`WM_DROPFILES` / `IDropTarget`）尚未接
-- `RightClicked` 只负责事件分发，上下文菜单控件还没做
+- `RightClicked` 已能分发，`Menu` 也能当上下文菜单用，但菜单只支持平铺项：没有子菜单 / 分组 / 滚动超长菜单
+- `Menu` 的阴影是两层偏移圆角矩形（`Gfx::Shadow` 不能在 `BeginDraw` 里嵌套 `BeginDraw`，这条管线还没重做）
+- `Table` 只收字符串单元格：没有列宽拖拽、固定列、多选、单元格自定义控件；排序是单列本地排序，不分页
+- `TextArea` 没有横向滚动、行号和语法高亮；`MaxLength` 按 UTF-16 码元计
+- `Image` 只读本地文件：不做 EXIF 旋转、GIF 只取首帧、没有网络 URL / 解码进度回调；`Async` 依赖窗口消息，离屏渲染要关掉
+- `RichText` 的 run 只带字重 / 颜色 / 下划线，没有每段字号、字体族、上下标和行内控件
 
 ## 许可
 

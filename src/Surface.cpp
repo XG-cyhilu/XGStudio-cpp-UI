@@ -771,6 +771,7 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (hot_) { hot_->Hover = true; hot_->OnHover(true); }
             ArmTooltip(hot_);
         }
+        if (hot_) hot_->OnMouseMoveAt(x, y);
         UpdateCursor(x, y);
         if (hotChanged) {
             KickAnim();    // 只有悬停目标变了才起缓动；单纯移动鼠标不再整窗重画
@@ -902,6 +903,10 @@ LRESULT Surface::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+
+    case WM_APP + 1:                     // 后台任务（图片解码）请求重绘
+        Invalidate();
+        return 0;
 
     case WM_TIMER: {
         if (wp == 1) {                      // 悬停提示到期
