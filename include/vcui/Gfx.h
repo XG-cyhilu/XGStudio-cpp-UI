@@ -78,6 +78,14 @@ struct VCUI_API Gfx {
     std::vector<Microsoft::WRL::ComPtr<ID2D1Layer>> clipLayers_;
     int clipDepth = 0;
     float dpi_ = 96.f;
+    // 物理像素对齐：1 个设备像素对应多少 DIP（96/DPI）。
+    // FillRect / StrokeRect / Line / StrokeCircle / 裁剪等轴对齐图元在提交 D2D 前
+    // 会对齐到物理像素网格，1px 边框在 100%~125% 缩放下正好占 1 个设备像素，
+    // 不会被抗锯齿摊成 2~3 行灰边。SVG 曲线仍按几何路径抗锯齿。
+    float Px() const { return dpi_ > 0.f ? 96.f / dpi_ : 1.f; }
+    float Snap(float v) const;          // 圆到最近的物理像素边界
+    D2D1_RECT_F SnapRect(D2D1_RECT_F r) const;
+    float StrokeW(float w) const;       // 描边宽取整到整数物理像素（最小 1px）
     // 正文字体族。由 Surface 从 Metrics.family 同步过来，换字体不用改控件代码。
     std::wstring family = L"Microsoft YaHei";
     float alpha = 1.f;    // 全局不透明度（弹层淡入用），作用在画笔上

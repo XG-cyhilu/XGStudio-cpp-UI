@@ -460,11 +460,11 @@ void Surface::PaintFocusRing(PaintCtx& ctx) {
     }
     if (clip.right <= clip.left || clip.bottom <= clip.top) return;
 
-    // Fluent：控件外扩 2px 的 2px accent 描边（浅色下也够对比度）
-    D2D1_RECT_F ring{ std::max(fr.left - 2.f, clip.left), std::max(fr.top - 2.f, clip.top),
-                      std::min(fr.right + 2.f, clip.right), std::min(fr.bottom + 2.f, clip.bottom) };
+    // Fluent：控件外扩 3px 的 2px accent 描边（描边现在画在框内，留 1px 间隙）
+    D2D1_RECT_F ring{ std::max(fr.left - 3.f, clip.left), std::max(fr.top - 3.f, clip.top),
+                      std::min(fr.right + 3.f, clip.right), std::min(fr.bottom + 3.f, clip.bottom) };
     if (ring.right <= ring.left || ring.bottom <= ring.top) return;
-    ctx.g.StrokeRect(ring, theme_.m.radiusBtn + 2.f, theme_.t.accent, 2.f);
+    ctx.g.StrokeRect(ring, theme_.m.radiusBtn + 3.f, theme_.t.accent, 2.f);
 }
 
 void Surface::CollectFocusable(Widget* w, std::vector<Widget*>& out) {

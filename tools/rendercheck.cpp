@@ -8,6 +8,7 @@
 #include <wrl/client.h>
 
 #include <cstdio>
+#include <cmath>
 #include <string>
 
 using namespace vcui;
@@ -59,6 +60,15 @@ int wmain() {
                      IID_PPV_ARGS(&g_wic));
 
     int W = 1180, H = 760;
+    // 物理像素倍率：VCUI_RENDER_SCALE=1.25 时按 120 DPI 渲染，验证像素对齐。
+    float scale = 1.f;
+    wchar_t sbuf[32]{};
+    if (GetEnvironmentVariableW(L"VCUI_RENDER_SCALE", sbuf, 32) > 0) {
+        float s = (float)_wtof(sbuf);
+        if (s >= .5f && s <= 4.f) scale = s;
+    }
+    int PW = (int)std::lround(W * scale), PH = (int)std::lround(H * scale);
+    float rdpi = 96.f * scale;
     D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
@@ -70,7 +80,7 @@ int wmain() {
     if (FAILED(hr)) { wprintf(L"D3D11CreateDevice failed 0x%08X\n", (unsigned)hr); return 1; }
 
     D3D11_TEXTURE2D_DESC td{};
-    td.Width = W; td.Height = H; td.MipLevels = 1; td.ArraySize = 1;
+    td.Width = (UINT)PW; td.Height = (UINT)PH; td.MipLevels = 1; td.ArraySize = 1;
     td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
@@ -97,14 +107,14 @@ int wmain() {
     d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc);
     D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.f, 96.f);
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), rdpi, rdpi);
     ComPtr<ID2D1Bitmap1> target;
     if (FAILED(dc->CreateBitmapFromDxgiSurface(surf.Get(), bp, &target))) {
         wprintf(L"CreateBitmapFromDxgiSurface failed\n");
         return 1;
     }
     dc->SetTarget(target.Get());
-    dc->SetDpi(96.f, 96.f);
+    dc->SetDpi(rdpi, rdpi);
 
     ComPtr<IDWriteFactory> dw;
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&dw);
@@ -118,7 +128,7 @@ int wmain() {
     g.dc = dc;
     g.rt = dc;
     g.layer = target;
-    g.dpi_ = 96.f;
+    g.dpi_ = rdpi;
     g.family = L"Microsoft YaHei";
 
     Tokens t = GetTokens(Palette::Microsoft, false);
@@ -286,9 +296,11 @@ int wmain() {
 
     dc->EndDraw();
 
-    const wchar_t* out = L"D:\\XGstudio\\VCUI\\.build\\rendercheck.png";
-    bool ok = SavePng(dev.Get(), ctx.Get(), tex.Get(), out, W, H);
-    wprintf(L"%s  %s\n", ok ? L"saved" : L"FAILED", out);
+    wchar_t out[512] = L"D:\\XGstudio\\VCUI\\.build\\rendercheck.png";
+    if (GetEnvironmentVariableW(L"VCUI_RENDER_OUT", out, 512) == 0)
+        wcscpy_s(out, L"D:\\XGstudio\\VCUI\\.build\\rendercheck.png");
+    bool ok = SavePng(dev.Get(), ctx.Get(), tex.Get(), out, PW, PH);
+    wprintf(L"%s  %s  (%dx%d, dpi=%.0f)\n", ok ? L"saved" : L"FAILED", out, PW, PH, rdpi);
 
     // 顺带打印几个控件的几何，便于无图核对
     auto pr = [](const wchar_t* n, Widget* w) {

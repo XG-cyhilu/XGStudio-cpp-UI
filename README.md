@@ -155,6 +155,7 @@ return vcui::CreateAppWindow(o);
 - **输入法是真接管了**：`Input` 处理 `WM_IME_STARTCOMPOSITION / COMPOSITION / ENDCOMPOSITION`，`ImmSetCompositionWindow` 把组合串摆在光标下、`ImmSetCandidateWindow` 把候选窗摆到光标附近；组合串在控件内带下划线渲染，光标随组合串推进。自绘文本框里这块最容易做残，本库是完整实现的。
 - **后端是 Direct2D 1.1 + D3D11，但没引 Effect Graph / Acrylic / Mica**：绘制入口是 `ID2D1DeviceContext`，所有内容先画在跨帧保留的离屏层（`ID2D1Bitmap1`，GPU 纹理），每帧只把整层贴一次到 Flip 交换链；硬件设备创建失败时自动回退 WARP。阴影仍是 4 层缩放的圆角位图叠加（带缓存），不依赖 `ID2D1Effect`。
 - **键盘能走全套**：`Tab` / `Space` / 方向键 / `F4` / `Esc` 已经在所有控件上接通，焦点环按 Fluent 的 focus-visible 规则只在键盘操作时出现。
+- **像素对齐**：轴对齐的填充 / 描边 / 裁剪在提交 D2D 前对齐到物理像素网格，边框宽度取整到整数设备像素。100% 和 125% 缩放下 1px 边框正好占 1 个物理像素，150% 自动长到 2px，不会被抗锯齿摊成 2~3 行灰边。
 - **闲置真的不烧 CPU**：有动画时跟 `DwmFlush` 合成节拍走，没动画就挂起等消息，实测空闲帧增量为 0、CPU 0%。
 - **单文件分发**：默认静态库，`VCUI_STATIC_RUNTIME=ON` 时连 MSVC 运行时一起静态链接，产物只剩自己的 exe。
 
@@ -368,7 +369,7 @@ t2->UseType(Type::Body1);                      // 14 / 20 Regular
 | `F4` / `Alt+↓` | 展开或收起下拉框（Windows 惯例键） |
 | `Esc` | 先收起最上层弹层 / 对话框；没有弹层时转发给焦点控件 |
 
-- 焦点环由库统一画：控件框外扩 2px 的 2px `accent` 描边，整棵树画完之后叠加，并夹到最近的 `Clip` 容器里（不会画到滚动容器外面）
+- 焦点环由库统一画：控件框外扩 3px、用 2px `accent` 描边（描边画在框内，和控件边留 1px 间隙），整棵树画完之后叠加，并夹到最近的 `Clip` 容器里（不会画到滚动容器外面）
 - 只有**键盘焦点**才画环（focus visible）：鼠标点出来的焦点照样能收到键盘事件，但不画环；一按键盘（Tab / 空格 / 方向键 / 字母）就切进键盘焦点模式开始画
 - 自带焦点视觉的控件关掉了它（`FocusRing = false`）：`Input`（聚焦是 accent 描边 + 光标，这是输入框的常规视觉）、`Dropdown`（展开/聚焦是 accent 描边）、`ScrollView`、`Dialog`
 - 窗口失焦（`WM_ACTIVATE`）时不画环，切回来再画
@@ -666,6 +667,8 @@ XGStudio-cpp-UI/
 | `VCUI_FPS=1` | 标题栏显示 fps / paint 耗时，无帧时显示 `idle last X.Xms` |
 | `VCUI_NOSHADOW=1` | 跳过阴影绘制，用于定位阴影开销 |
 | `VCUI_NOTEXT=1` | 跳过文字绘制，用于定位文字布局开销 |
+| `VCUI_RENDER_SCALE=1.25` | `VCUIRenderCheck` 按 120 DPI 离屏渲染，验证像素对齐（输出 1475×950） |
+| `VCUI_RENDER_OUT=…png` | `VCUIRenderCheck` 自定义输出路径 |
 
 `VCUIFrameDemo` 额外认：
 

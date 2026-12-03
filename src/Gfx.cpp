@@ -340,12 +340,33 @@ void Gfx::Clear(D2D1_COLOR_F c) {
     if (rt) rt->Clear(c);
 }
 
+float Gfx::Snap(float v) const {
+    float p = Px();
+    if (p <= 0.f) return v;
+    return std::round(v / p) * p;
+}
+
+D2D1_RECT_F Gfx::SnapRect(D2D1_RECT_F r) const {
+    return D2D1::RectF(Snap(r.left), Snap(r.top), Snap(r.right), Snap(r.bottom));
+}
+
+float Gfx::StrokeW(float w) const {
+    float p = Px();
+    if (p <= 0.f) return w;
+    float n = std::round(w / p);
+    if (n < 1.f) n = 1.f;
+    return n * p;
+}
+
 void Gfx::FillRect(D2D1_RECT_F rc, D2D1_COLOR_F c) {
-    if (auto br = Solid(c)) rt->FillRectangle(rc, br);
+    if (auto br = Solid(c)) rt->FillRectangle(SnapRect(rc), br);
 }
 
 void Gfx::RoundRect(D2D1_RECT_F rc, float rad, D2D1_COLOR_F c) {
-    if (auto br = Solid(c)) rt->FillRoundedRectangle(D2D1::RoundedRect(rc, rad, rad), br);
+    D2D1_RECT_F r = SnapRect(rc);
+    float hh = (r.bottom - r.top) * .5f, hw = (r.right - r.left) * .5f;
+    rad = (std::min)(rad, (std::min)(hh, hw));
+    if (auto br = Solid(c)) rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), br);
 }
 
 void Gfx::FillLinear(D2D1_RECT_F rc, const std::vector<std::pair<float, D2D1_COLOR_F>>& stops,
@@ -361,21 +382,44 @@ void Gfx::FillLinear(D2D1_RECT_F rc, const std::vector<std::pair<float, D2D1_COL
     }
     ComPtr<ID2D1GradientStopCollection> col;
     if (FAILED(rt->CreateGradientStopCollection(gs.data(), (UINT)gs.size(), &col))) return;
-    auto p0 = D2D1::Point2F(rc.left, rc.top);
-    auto p1 = horizontal ? D2D1::Point2F(rc.right, rc.top) : D2D1::Point2F(rc.left, rc.bottom);
+    D2D1_RECT_F r = SnapRect(rc);
+    auto p0 = D2D1::Point2F(r.left, r.top);
+    auto p1 = horizontal ? D2D1::Point2F(r.right, r.top) : D2D1::Point2F(r.left, r.bottom);
     ComPtr<ID2D1LinearGradientBrush> br;
     if (FAILED(rt->CreateLinearGradientBrush(
             D2D1::LinearGradientBrushProperties(p0, p1), col.Get(), &br)))
         return;
-    rt->FillRectangle(rc, br.Get());
+    rt->FillRectangle(r, br.Get());
 }
 
 void Gfx::StrokeRect(D2D1_RECT_F rc, float rad, D2D1_COLOR_F c, float w) {
-    if (auto br = Solid(c)) rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, rad, rad), br, w);
+    float sw = StrokeW(w);
+    D2D1_RECT_F r = SnapRect(rc);
+    // 外框对齐像素边界后，把中心线内缩半个描边宽：奇数像素宽的中心线落在
+    // 像素中心（+0.5px），偶数像素宽落在边界，两种都正好覆盖整数个像素。
+    float h = sw * .5f;
+    r.left += h; r.top += h; r.right -= h; r.bottom -= h;
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    float rr = (std::max)(0.f, rad - h);
+    if (auto br = Solid(c)) rt->DrawRoundedRectangle(D2D1::RoundedRect(r, rr, rr), br, sw);
 }
 
 void Gfx::Line(float x1, float y1, float x2, float y2, D2D1_COLOR_F c, float w) {
-    if (auto br = Solid(c)) rt->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), br, w);
+    float sw = StrokeW(w);
+    float p = Px();
+    bool horiz = std::fabs(y2 - y1) < .01f;
+    bool vert = std::fabs(x2 - x1) < .01f;
+    if (horiz) {
+        y1 = y2 = Snap(y1);
+        if (((int)std::lround(sw / p)) & 1) y1 = y2 = y1 + p * .5f;
+        x1 = Snap(x1); x2 = Snap(x2);
+    } else if (vert) {
+        x1 = x2 = Snap(x1);
+        if (((int)std::lround(sw / p)) & 1) x1 = x2 = x1 + p * .5f;
+        y1 = Snap(y1); y2 = Snap(y2);
+    }
+    if (auto br = Solid(c))
+        rt->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), br, sw);
 }
 
 void Gfx::Circle(float cx, float cy, float r, D2D1_COLOR_F c) {
@@ -383,7 +427,8 @@ void Gfx::Circle(float cx, float cy, float r, D2D1_COLOR_F c) {
 }
 
 void Gfx::StrokeCircle(float cx, float cy, float r, D2D1_COLOR_F c, float w) {
-    if (auto br = Solid(c)) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), br, w);
+    if (auto br = Solid(c))
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), br, StrokeW(w));
 }
 
 void Gfx::Shadow(D2D1_RECT_F rc, float rad, float spread, float dy, D2D1_COLOR_F c) {
@@ -459,7 +504,7 @@ void Gfx::Shadow(D2D1_RECT_F rc, float rad, float spread, float dy, D2D1_COLOR_F
 
 void Gfx::PushClip(D2D1_RECT_F rc) {
     if (!rt) return;
-    rt->PushAxisAlignedClip(rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    rt->PushAxisAlignedClip(SnapRect(rc), D2D1_ANTIALIAS_MODE_ALIASED);
     clipStack_.push_back(0);
     ++clipDepth;
 }
