@@ -21,7 +21,7 @@
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%201703%2B-lightgrey)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C)
-![Backend](https://img.shields.io/badge/Direct2D-1.0-informational)
+![Backend](https://img.shields.io/badge/Direct2D-1.1%20%7C%20D3D11-informational)
 ![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)
 
 **C++17 / Direct2D + DirectWrite + Win32 的全自绘控件库。** 窗口里没有任何系统控件——没有 `EDIT`、没有 `COMBOBOX`、没有 `BUTTON`，每一个像素都是 `vcui::Gfx` 用 Direct2D 画出来的。单一 Fluent 2 底座（尺寸走 `Metrics`、颜色走 `Token`、字号走 type ramp），浅/深两档 × Microsoft / GitHub 两套色板。
@@ -153,14 +153,14 @@ return vcui::CreateAppWindow(o);
 
 - **真的全自绘**：光标、选区、滚动、下拉弹层、滑块手柄、开关滑块、导航指示条、阴影、圆角描边全是 `Gfx` 画的，没有任何 `CreateWindowEx` 子窗口，也没有 Owner-Draw 混着系统控件画。
 - **输入法是真接管了**：`Input` 处理 `WM_IME_STARTCOMPOSITION / COMPOSITION / ENDCOMPOSITION`，`ImmSetCompositionWindow` 把组合串摆在光标下、`ImmSetCandidateWindow` 把候选窗摆到光标附近；组合串在控件内带下划线渲染，光标随组合串推进。自绘文本框里这块最容易做残，本库是完整实现的。
-- **没有 D2D 1.1 / Effect Graph / Acrylic / Mica 依赖**：只用 Direct2D 1.0 的 `ID2D1BitmapRenderTarget`，阴影是 4 层缩放的圆角位图叠加（带缓存），不碰 `ID2D1Effect`，不需要 D3D11 设备。
+- **后端是 Direct2D 1.1 + D3D11，但没引 Effect Graph / Acrylic / Mica**：绘制入口是 `ID2D1DeviceContext`，所有内容先画在跨帧保留的离屏层（`ID2D1Bitmap1`，GPU 纹理），每帧只把整层贴一次到 Flip 交换链；硬件设备创建失败时自动回退 WARP。阴影仍是 4 层缩放的圆角位图叠加（带缓存），不依赖 `ID2D1Effect`。
 - **键盘能走全套**：`Tab` / `Space` / 方向键 / `F4` / `Esc` 已经在所有控件上接通，焦点环按 Fluent 的 focus-visible 规则只在键盘操作时出现。
 - **闲置真的不烧 CPU**：有动画时跟 `DwmFlush` 合成节拍走，没动画就挂起等消息，实测空闲帧增量为 0、CPU 0%。
 - **单文件分发**：默认静态库，`VCUI_STATIC_RUNTIME=ON` 时连 MSVC 运行时一起静态链接，产物只剩自己的 exe。
 
 ## 控件
 
-`include/vcui/Controls.h` 一共 17 个控件，全部自绘、全部走同一套 Token/Metrics：
+`include/vcui/Controls.h` 一共 21 个公开类型（17 个控件 + 4 个反馈 / 窗口类），全部自绘、全部走同一套 Token/Metrics：
 
 | 控件 | 关键字段 / 回调 |
 |---|---|
@@ -458,28 +458,28 @@ public:
 
 ### 理论
 
-- 持久离屏层：绘制发生在 `ID2D1BitmapRenderTarget`，每帧只贴一次到窗口
+- 持久离屏层：绘制发生在 `ID2D1Bitmap1` 离屏层（GPU 纹理），每帧只把整层贴一次到交换链
 - 帧循环自建：有动画时 `Tick + UpdateWindow + DwmFlush` 跟合成节拍，闲置时挂起（CPU 0）
 - 脏矩形：动画只重绘标脏控件区域（含 28px 阴影余量），滚动只刷滚动容器
 - 文本布局缓存（`IDWriteTextLayout`）与阴影位图缓存（尺寸取整 4px，上限 64 张）
 
-### 实测 (使用"VCUIFrameDemo.exe"以上方测试机进行测试)
+### 实测（D2D 1.1 后端，2026-12 用 `VCUIFrameDemo.exe` 在上表测试机重测）
 
 | 项 | 值 |
 | --- | --- |
-| 内存占用 | 12.7 MB (*1) |
+| 内存占用 | 18.7 MB 启动 / 22 MB 峰值 (*1) |
 | CPU 静态(*2)占用 | 0 % |
 | GPU 静态占用 | 0 % |
-| CPU 动态占用 | <= 5% (*3) |
-| GPU 动态占用 | <= 10% (*4) |
+| CPU 动态占用 | 5.1 % Max（对外报 6%）(*3) |
+| GPU 动态占用 | 0 %（任务管理器读数，*4） |
 | 滚动 / 动画帧绘制 | <12ms |
 | 同色全量重绘 | <12ms |
 
 > 注释
-- *1 - 12.7 MB：这是刚启动VCUIFrameDemo.exe未进行任何操作时的内存占用，实测在切换页后内存可能会稍微增长(正常现象，升至15MB左右时切换页时内存基本不再增长)。
-- *2 - 静态：定义为"窗口失焦(但未最小化)后 20s 的资源(项)的占用"，下同。下方的两个"动态"定义为"窗口处于活跃状态且不断切换页(每秒切换约 1~1.5 次)时的资源(项)的占用"。
-- *3 - <= 5% ：实测其实只有 4.4%Max ，但留了一定余量
-- *4 - <= 10%：实测其实只有 7%Max ，但留了一定余量
+- *1 - 18.7 MB：刚启动 `VCUIFrameDemo.exe`、未做任何操作时的内存占用；反复切页后峰值约 22 MB，之后基本稳定。比 D2D 1.0 版本高出的部分，主要是 D3D11 设备、Flip 交换链和离屏层的常驻开销。
+- *2 - 静态：定义为"窗口失焦（但未最小化）后 20s 的资源占用"，下同。"动态"定义为"窗口处于活跃状态、每秒切换页面 ≥2 次时的资源占用"。
+- *3 - 5.1%：实测峰值 5.1%，对外报 6% 留余量。
+- *4 - 0%：这是任务管理器的进程读数。D2D / DXGI 翻转链窗口的绘制经常被记到 `dwm.exe`，或者干脆不计入本进程，显示 0 不代表没走 GPU。要确认是否真的在硬件路径上，给任务管理器的进程加「GPU」列，或用 PresentMon / GPUView 看 `Present` 调用。
 
 ## 系统要求
 
@@ -488,7 +488,7 @@ public:
 | 操作系统 | **Windows 10 1703（RS2，build 15063）及以上**，含 Windows 11 |
 | 编译器 | MSVC 2019 / 2022（C++17），本库在 MSVC 14.44 上验证 |
 | 架构 | x64 验证过；x86 / ARM64 未测 |
-| 图形 | 任意支持 Direct2D 1.0 的显卡/驱动（含 WARP 软渲染回退） |
+| 图形 | 支持 D3D11（Feature Level 10_0 及以上）的显卡/驱动；硬件设备创建失败时自动回退 WARP 软渲染 |
 
 下限是被 **Per-Monitor V2 DPI** 钉死的，跟 Direct2D 版本无关：
 
@@ -498,10 +498,11 @@ public:
 | `GetDpiForSystem` / `GetDpiForWindow` | Win10 1607 |
 | `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` | Win10 1809（17763）；更早系统上调用不生效，标题栏会是亮的，客户区仍是深色 |
 | `DwmFlush` | Win8+（Vista 需 Platform Update） |
-| `ID2D1BitmapRenderTarget` | Direct2D 1.0，Win7 + Platform Update 即可 |
+| `ID2D1DeviceContext` + `ID3D11Device` | Direct2D 1.1 / D3D11，Win7 + Platform Update 起可用 |
+| `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL` | Win8+ |
 | `ImmSetCompositionWindow` / `ImmSetCandidateWindow` | 无额外限制 |
 
-**不支持 Win7 / Win8 / Win8.1**。要降到 Win7 得做三处改动：DPI 感知换 `SetProcessDPIAware`、逐帧节拍从 `DwmFlush` 换普通定时器、去掉深色标题栏调用（这几行都在 `src/Surface.cpp`）。
+**不支持 Win7 / Win8 / Win8.1**。要降到 Win7 得改四处：DPI 感知换 `SetProcessDPIAware`、逐帧节拍从 `DwmFlush` 换普通定时器、去掉深色标题栏调用、把 Flip 交换链换回 Blt 模型（Win7 没有 flip-model）。改动集中在 `src/Surface.cpp` 和 `src/Gfx.cpp`。
 
 ## 构建与集成
 
@@ -580,7 +581,7 @@ XGStudio-cpp-UI/
 │  ├─ Gfx.h               绘制上下文（自定义控件用）
 │  ├─ Widget.h            控件基类 / PaintCtx / 命中 / 动画
 │  ├─ Layout.h            Stack(VBox/HBox) / Card / Grid / Absolute / Divider / ScrollView
-│  ├─ Controls.h          17 个控件 + 反馈层
+│  ├─ Controls.h          21 个类型（控件 + 反馈层）
 │  ├─ Surface.h           宿主窗口（DPI / 帧循环 / 事件路由 / 焦点 / 覆盖层）
 │  └─ App.h               AppOptions + CreateAppWindow / CreateAppSurface / RunAppLoop
 ├─ src/                   实现（不对外）

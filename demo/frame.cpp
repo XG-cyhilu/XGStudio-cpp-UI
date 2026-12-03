@@ -135,7 +135,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         content->Add(div);
 
         content->Add(Section(L"构成"));
-        content->Add(FormRow(L"绘制", L"Direct2D 1.0 + DirectWrite（离屏层，不依赖 D2D1.1 / Effect）"));
+        content->Add(FormRow(L"绘制", L"Direct2D 1.1 + D3D11（跨帧离屏层 + Flip 交换链）"));
         content->Add(std::make_shared<Divider>());
         content->Add(FormRow(L"窗口", L"Win32 自绘边框，客户区吃掉整个窗口"));
         content->Add(std::make_shared<Divider>());
@@ -151,7 +151,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         auto stats = HBox(12.f);
         stats->H = 44.f;
         stats->Cross = Stack::Center;
-        stats->Add(std::make_shared<Badge>(L"17 个控件", Badge::Neutral));
+        stats->Add(std::make_shared<Badge>(L"21 个控件", Badge::Neutral));
         stats->Add(std::make_shared<Badge>(L"7 种容器", Badge::Neutral));
         stats->Add(std::make_shared<Badge>(L"14 档字级", Badge::Accent));
         stats->Add(std::make_shared<Badge>(L"浅/深 × 2 色板", Badge::Success));
