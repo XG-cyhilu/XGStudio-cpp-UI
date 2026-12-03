@@ -168,7 +168,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         auto stats = HBox(12.f);
         stats->H = 44.f;
         stats->Cross = Stack::Center;
-        stats->Add(std::make_shared<Badge>(L"29 个控件", Badge::Neutral));
+        stats->Add(std::make_shared<Badge>(L"32 个控件", Badge::Neutral));
         stats->Add(std::make_shared<Badge>(L"7 种容器", Badge::Neutral));
         stats->Add(std::make_shared<Badge>(L"14 档字级", Badge::Accent));
         stats->Add(std::make_shared<Badge>(L"浅/深 × 2 色板", Badge::Success));
@@ -247,6 +247,39 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 app.Invalidate();
             };
             col->Add(b2);
+
+            auto b2s = VBox(10.f);
+            b2s->Add(DemoHead(L"SpinButton",
+                              L"数字微调：直接输入、上下键 / PageUp / PageDown 步进，失焦或回车时夹紧并格式化"));
+            auto spinRow = HBox(16.f);
+            spinRow->Cross = Stack::Center;
+            auto spin1 = std::make_shared<SpinButton>(48.0, 0.0, 100.0, 1.0);
+            spin1->W = 150.f;
+            auto spinVal = L(L"48", Type::Caption1);
+            spin1->Changed = [&app, spinVal](double v) {
+                wchar_t b[32];
+                swprintf_s(b, L"%.0f", v);
+                spinVal->Text = b;
+                app.Invalidate();
+            };
+            auto spin2 = std::make_shared<SpinButton>(3.50, 0.0, 10.0, .25, 2);
+            spin2->W = 150.f;
+            auto spinVal2 = L(L"3.50", Type::Caption1);
+            spin2->Changed = [&app, spinVal2](double v) {
+                wchar_t b[32];
+                swprintf_s(b, L"%.2f", v);
+                spinVal2->Text = b;
+                app.Invalidate();
+            };
+            spinRow->Add(spin1);
+            spinRow->Add(spinVal);
+            spinRow->Add(spin2);
+            spinRow->Add(spinVal2);
+            b2s->Add(spinRow);
+            auto spinHint = L(L"右侧上下箭头常驻；点箭头会把焦点送回输入框，方便接着键盘步进。",
+                              Type::Caption1);
+            b2s->Add(spinHint);
+            col->Add(b2s);
 
             auto b3 = VBox(10.f);
             b3->Add(DemoHead(L"Dropdown", L"下拉框：菜单挂在 Overlay 层，可超出窗口边界"));
@@ -430,6 +463,34 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             b5r->Add(rich);
             col->Add(b5r);
 
+            auto b5k = VBox(10.f);
+            b5k->Add(DemoHead(L"Skeleton",
+                              L"异步加载占位：圆角块按余弦呼吸，Delay 错开就是波次；图片、表格解码前都能先用它顶住高度"));
+            auto skCard = std::make_shared<Card>();
+            skCard->W = 560.f;
+            skCard->H = 144.f;
+            auto skRow = HBox(16.f);
+            skRow->Cross = Stack::Center;
+            auto skAvatar = std::make_shared<Skeleton>(48.f);
+            skAvatar->W = 48.f;
+            skAvatar->Radius = 24.f;
+            skAvatar->Delay = .15f;
+            auto skLines = VBox(10.f);
+            auto sk1 = std::make_shared<Skeleton>(16.f);
+            sk1->W = 240.f; sk1->Delay = .3f;
+            auto sk2 = std::make_shared<Skeleton>(14.f);
+            sk2->W = 360.f; sk2->Delay = .5f;
+            auto sk3 = std::make_shared<Skeleton>(14.f);
+            sk3->W = 300.f; sk3->Delay = .7f;
+            skLines->Add(sk1);
+            skLines->Add(sk2);
+            skLines->Add(sk3);
+            skRow->Add(skAvatar);
+            skRow->Add(skLines);
+            skCard->Add(skRow);
+            b5k->Add(skCard);
+            col->Add(b5k);
+
             // 反馈类：悬停提示 / 提示条 / 对话框
             auto b6 = VBox(10.f);
             b6->Add(DemoHead(L"Tooltip / InfoBar / Dialog",
@@ -476,6 +537,47 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             b6->Add(hint);
             col->Add(b6);
         } else if (tab == 3) {
+            auto b0 = VBox(10.f);
+            b0->Add(DemoHead(L"Tablist",
+                             L"页内同级分区：水平下划线 / 垂直侧边条；标签多时滚轮横滚，键盘左右切换并自动滚进视口"));
+            auto tlRow = HBox(20.f);
+            tlRow->Cross = Stack::Start;
+            auto tl = std::make_shared<Tablist>(
+                std::vector<std::wstring>{ L"总览", L"控件库", L"布局", L"主题", L"实例管理", L"日志", L"设置", L"关于" }, 0);
+            tl->Glyphs = { L"\xE80F", L"\xE8B8", L"\xE8A9", L"\xE790", L"\xE8B5", L"\xE9D5", L"\xE713", L"\xE946" };
+            tl->W = 430.f;   // 故意小于总宽，演示溢出横滚
+            tl->Changed = [&app](int i) {
+                app.ShowInfoBar(L"Tablist 选中第 " + std::to_wstring(i + 1) + L" 个标签", InfoTone::Info, 3.f);
+            };
+            auto tlV = std::make_shared<Tablist>(
+                std::vector<std::wstring>{ L"常规", L"外观", L"账户", L"高级" }, 1);
+            tlV->Vertical = true;
+            tlV->W = 168.f;
+            tlV->H = 154.f;
+            tlV->Changed = [&app](int i) {
+                app.ShowInfoBar(L"垂直 Tablist 选中第 " + std::to_wstring(i + 1) + L" 项", InfoTone::Info, 3.f);
+            };
+            tlRow->Add(tl);
+            tlRow->Add(tlV);
+            b0->Add(tlRow);
+            auto tlHint = L(L"水平条用滚轮横滚，选中项会自动滚进视口；垂直条用上下键。", Type::Caption1);
+            b0->Add(tlHint);
+            col->Add(b0);
+
+            auto b0b = VBox(10.f);
+            b0b->Add(DemoHead(L"Breadcrumb",
+                              L"路径导航：最后一项是当前页，前面的层级可点；宽度不够自动收成「第一项 / … / 末尾几项」"));
+            auto bc = std::make_shared<Breadcrumb>(std::vector<std::wstring>{
+                L"此电脑", L"D:", L"XGstudio", L"VCUI", L"include", L"vcui", L"Controls.h" });
+            bc->W = 360.f;
+            bc->Clicked = [&app](int i) {
+                app.ShowInfoBar(L"面包屑第 " + std::to_wstring(i + 1) + L" 级被点中", InfoTone::Info, 3.f);
+            };
+            b0b->Add(bc);
+            auto bcHint = L(L"点前面的层级会回调索引；最后一项是当前页，不响应点击。", Type::Caption1);
+            b0b->Add(bcHint);
+            col->Add(b0b);
+
             auto b1 = VBox(10.f);
             b1->Add(DemoHead(L"NavigationView",
                              L"折叠侧栏 + 搜索过滤 + 内容区换页；点汉堡按钮看 48px 图标栏，搜索框按子串过滤"));

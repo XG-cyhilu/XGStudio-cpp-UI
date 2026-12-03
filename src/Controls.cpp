@@ -469,7 +469,7 @@ void Input::Paint(PaintCtx& ctx) {
                      Focus ? 1.6f : 1.f);
 
     float pad = 12.f;
-    D2D1_RECT_F tr{ fr_.left + pad, fr_.top, fr_.right - pad, fr_.bottom };
+    D2D1_RECT_F tr{ fr_.left + pad, fr_.top, fr_.right - std::max(RightPad, 4.f), fr_.bottom };
     float textY = fr_.top + ((fr_.bottom - fr_.top) - LineH(m.fBody)) * .5f;
     std::wstring vis = Display();
 
@@ -514,10 +514,12 @@ void Input::OnFocus(bool on) {
         Caret = (int)Text.size();
         SelAnchor = Caret;
     }
+    if (FocusChanged) FocusChanged(on);
 }
 
 void Input::OnChar(wchar_t c) {
     if (c < 32 || ReadOnly) return;
+    if (CharFilter && !CharFilter(c)) return;
     if (imeActive_) return;   // 组合中的字符由 WM_IME_COMPOSITION 处理
     if (MaxLength > 0) {
         int keep = (int)Text.size() - (SelHi() - SelLo());
@@ -535,6 +537,7 @@ void Input::OnChar(wchar_t c) {
 }
 
 void Input::OnKeyDown(int vk) {
+    if (KeyFilter && KeyFilter(vk)) return;
     bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     ClampCaret();
@@ -782,6 +785,194 @@ bool Input::OnImeMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ImmReleaseContext(hwnd, imc);
         return false;
     }
+}
+
+// ---------------- SpinButton ----------------
+
+namespace {
+class SpinArrow : public Widget {
+public:
+    std::wstring Glyph = L"\uE70E";
+    std::function<void()> Act;
+    explicit SpinArrow(bool up) {
+        W = 22.f; H = 15.f;
+        Glyph = up ? L"\uE70E" : L"\uE70D";
+        Interactive = true;
+    }
+    void Paint(PaintCtx& ctx) override {
+        float hov = HoverA(), prs = PressA();
+        if (hov > .01f) {
+            D2D1_COLOR_F bg = Mix(CtrlHover(ctx.t), ctx.t.pressed, prs);
+            ctx.g.RoundRect(D2D1_RECT_F{ fr_.left + 1.f, fr_.top + 1.f, fr_.right, fr_.bottom - 1.f },
+                            4.f, A(bg, hov));
+        }
+        // 两段竖线拼成输入框右侧的分隔线，画在箭头自己身上，才能压住 Input 的底
+        ctx.g.Line(fr_.left, fr_.top, fr_.left, fr_.bottom, ctx.t.divider, 1.f);
+        ctx.g.Glyph(fr_, Glyph, 10.f, Enabled ? ctx.t.text2 : ctx.t.text3,
+                    HAlign::Center, VAlign::Middle);
+    }
+    CursorShape CursorAt(float, float) const override { return CursorShape::Hand; }
+    void OnClick() override { if (Act) Act(); }
+};
+} // namespace
+
+SpinButton::SpinButton() {
+    H = 34.f; W = 150.f;
+    Interactive = true;
+    Init();
+}
+
+SpinButton::SpinButton(double value, double min, double max, double step, int precision)
+    : SpinButton() {
+    Min = min; Max = std::max(min, max); Step = step > 0.0 ? step : 1.0;
+    Precision = precision < 0 ? 0 : std::min(precision, 6);
+    Value = std::clamp(value, Min, Max);
+    SyncText();
+}
+
+void SpinButton::Init() {
+    edit_ = std::make_shared<Input>();
+    edit_->Placeholder = L"0";
+    edit_->H = 34.f;
+    edit_->RightPad = 38.f;
+    Add(edit_);
+
+    up_ = std::make_shared<SpinArrow>(true);
+    down_ = std::make_shared<SpinArrow>(false);
+    Add(up_);
+    Add(down_);
+
+    auto step = [this](int dir) {
+        StepBy(dir);
+        if (Host && edit_) Host->SetFocus(edit_.get());
+    };
+    std::static_pointer_cast<SpinArrow>(up_)->Act = [step]() { step(1); };
+    std::static_pointer_cast<SpinArrow>(down_)->Act = [step]() { step(-1); };
+
+    edit_->KeyFilter = [this](int vk) {
+        if (GetKeyState(VK_CONTROL) & 0x8000) return false;
+        switch (vk) {
+        case VK_UP:    StepBy(1); return true;
+        case VK_DOWN:  StepBy(-1); return true;
+        case VK_PRIOR: StepBy(1, 10); return true;
+        case VK_NEXT:  StepBy(-1, 10); return true;
+        case VK_RETURN: Commit(); return true;
+        case VK_ESCAPE: SyncText(); return true;
+        default: return false;
+        }
+    };
+    edit_->CharFilter = [this](wchar_t c) {
+        if (c >= L'0' && c <= L'9') return true;
+        if (c == L'-') return edit_->Caret == 0 && edit_->Text.find(L'-') == std::wstring::npos;
+        if (c == L'.' && Precision > 0) return edit_->Text.find(L'.') == std::wstring::npos;
+        return false;
+    };
+    edit_->Changed = [this](const std::wstring&) { OnEditChanged(); };
+    edit_->Submitted = [this]() { Commit(); };
+    edit_->FocusChanged = [this](bool on) { if (!on) Commit(); };
+}
+
+D2D1_SIZE_F SpinButton::Desired(float availW, float availH) {
+    (void)availW;
+    return D2D1::SizeF(W > 0 ? W : 150.f, H > 0 ? H : 34.f);
+}
+
+void SpinButton::LayoutChildren() {
+    if (!edit_) return;
+    edit_->ReadOnly = ReadOnly;
+    edit_->RightPad = ShowButtons ? 38.f : 12.f;
+    edit_->Arrange(D2D1_RECT_F{ fr_.left, fr_.top, fr_.right, fr_.bottom });
+
+    bool vis = ShowButtons;
+    up_->Visible = vis;
+    down_->Visible = vis;
+    if (!vis) return;
+
+    float left = fr_.right - 22.f;
+    float mid = (fr_.top + fr_.bottom) * .5f;
+    up_->Arrange(D2D1_RECT_F{ left, fr_.top + 3.f, fr_.right - 3.f, mid });
+    down_->Arrange(D2D1_RECT_F{ left, mid, fr_.right - 3.f, fr_.bottom - 3.f });
+}
+
+void SpinButton::Paint(PaintCtx& ctx) {
+    // 输入框自己画底和描边；这里只兜一层透明底，避免复合控件 Bg 非空时盖住子项。
+    if (Bg.a > 0.f) ctx.g.FillRect(fr_, Bg);
+}
+
+void SpinButton::SyncText() {
+    if (!edit_) return;
+    wchar_t b[64];
+    if (Precision > 0) swprintf_s(b, L"%.*f", Precision, Value);
+    else swprintf_s(b, L"%.0f", Value);
+    std::wstring s = b;
+    if (s == L"-0") s = L"0";
+    edit_->Text = s;
+    edit_->Caret = (int)s.size();
+    edit_->SelAnchor = edit_->Caret;
+}
+
+bool SpinButton::ParseEdit(double& out) const {
+    if (!edit_) return false;
+    std::wstring s = edit_->Text;
+    size_t a = 0, b = s.size();
+    while (a < b && iswspace(s[a])) ++a;
+    while (b > a && iswspace(s[b - 1])) --b;
+    if (a == b) return false;
+    s = s.substr(a, b - a);
+    wchar_t* end = nullptr;
+    double v = wcstod(s.c_str(), &end);
+    if (end == s.c_str() || !std::isfinite(v)) return false;
+    while (*end && iswspace(*end)) ++end;
+    if (*end != L'\0') return false;
+    out = v;
+    return true;
+}
+
+void SpinButton::OnEditChanged() {
+    double v = 0.0;
+    if (!ParseEdit(v)) return;
+    if (v < Min || v > Max) return;   // 越界先不跟手，回车/失焦时再夹
+    Value = v;
+    if (Changed) Changed(Value);
+}
+
+void SpinButton::Commit() {
+    double v = Value;
+    if (!ParseEdit(v)) {
+        SyncText();
+        return;
+    }
+    v = std::clamp(v, Min, Max);
+    bool changed = std::abs(v - Value) > 1e-9;
+    Value = v;
+    SyncText();
+    if (changed && Changed) Changed(Value);
+}
+
+void SpinButton::SetValue(double v, bool notify) {
+    if (!std::isfinite(v)) return;
+    v = std::clamp(v, Min, Max);
+    Value = v;
+    SyncText();
+    if (notify && Changed) Changed(Value);
+}
+
+void SpinButton::StepBy(int dir, int mult) {
+    double base = Value;
+    double parsed = 0.0;
+    if (ParseEdit(parsed) && parsed >= Min && parsed <= Max) base = parsed;
+
+    double v = base + Step * (double)dir * (double)mult;
+    if (Wrap && Max > Min) {
+        if (v > Max) v = Min;
+        else if (v < Min) v = Max;
+    } else {
+        v = std::clamp(v, Min, Max);
+    }
+    bool changed = std::abs(v - Value) > 1e-9;
+    Value = v;
+    SyncText();
+    if (changed && Changed) Changed(Value);
 }
 
 // ---------------- Slider ----------------
@@ -1040,6 +1231,367 @@ void Segmented::OnKeyDown(int vk) {
     if (target == Active) return;
     Active = target;
     if (Changed) Changed(Active);
+}
+
+// ---------------- Tablist ----------------
+
+Tablist::Tablist(std::vector<std::wstring> items, int selected)
+    : Items(std::move(items)), Selected(selected) {
+    H = 40.f;
+    Interactive = true;
+}
+
+D2D1_SIZE_F Tablist::Desired(float availW, float availH) {
+    (void)availH;
+    if (Vertical) {
+        float w = 120.f, h = 4.f;
+        for (size_t i = 0; i < Items.size(); ++i)
+            w = std::max(w, Tw(Items[i], 13.f, 400) + 36.f + (i < Glyphs.size() ? 18.f : 0.f));
+        h += (float)Items.size() * 38.f;
+        return D2D1::SizeF(W > 0 ? W : w, H > 0 ? H : h);
+    }
+    float w = 8.f;
+    for (size_t i = 0; i < Items.size(); ++i) {
+        w += Tw(Items[i], 13.f, 400) + 24.f;
+        if (i < Glyphs.size() && !Glyphs[i].empty()) w += 20.f;
+        if (i + 1 < Items.size()) w += 4.f;
+    }
+    return D2D1::SizeF(W > 0 ? W : w, H > 0 ? H : 40.f);
+}
+
+std::vector<D2D1_RECT_F> Tablist::TabRects() const {
+    std::vector<D2D1_RECT_F> out;
+    if (Items.empty()) return out;
+    if (Vertical) {
+        float y = fr_.top + 2.f;
+        for (size_t i = 0; i < Items.size(); ++i) {
+            out.push_back(D2D1_RECT_F{ fr_.left + 4.f, y, fr_.right - 4.f, y + 34.f });
+            y += 38.f;
+        }
+    } else {
+        float x = fr_.left + 4.f;
+        for (size_t i = 0; i < Items.size(); ++i) {
+            float w = Tw(Items[i], 13.f, 400) + 24.f;
+            if (i < Glyphs.size() && !Glyphs[i].empty()) w += 20.f;
+            out.push_back(D2D1_RECT_F{ x, fr_.top + 4.f, x + w, fr_.bottom - 2.f });
+            x += w + 4.f;
+        }
+    }
+    return out;
+}
+
+float Tablist::MaxOffset() const {
+    auto rs = TabRects();
+    if (rs.empty()) return 0.f;
+    if (Vertical) return std::max(0.f, rs.back().bottom + 4.f - fr_.bottom);
+    return std::max(0.f, rs.back().right + 4.f - fr_.right);
+}
+
+int Tablist::IndexAt(float x, float y) const {
+    auto rs = TabRects();
+    for (size_t i = 0; i < rs.size(); ++i) {
+        D2D1_RECT_F r = rs[i];
+        if (Vertical) r.top -= scroll_, r.bottom -= scroll_;
+        else r.left -= scroll_, r.right -= scroll_;
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return (int)i;
+    }
+    return -1;
+}
+
+void Tablist::EnsureVisible(int index) {
+    auto rs = TabRects();
+    if (index < 0 || index >= (int)rs.size()) return;
+    D2D1_RECT_F r = rs[index];
+    float maxOff = MaxOffset();
+    if (Vertical) {
+        if (r.top - targetScroll_ < fr_.top + 2.f) targetScroll_ = r.top - fr_.top - 2.f;
+        else if (r.bottom - targetScroll_ > fr_.bottom - 2.f)
+            targetScroll_ = r.bottom - fr_.bottom + 2.f;
+    } else {
+        if (r.left - targetScroll_ < fr_.left + 2.f) targetScroll_ = r.left - fr_.left - 2.f;
+        else if (r.right - targetScroll_ > fr_.right - 2.f)
+            targetScroll_ = r.right - fr_.right + 2.f;
+    }
+    targetScroll_ = std::clamp(targetScroll_, 0.f, maxOff);
+}
+
+void Tablist::Select(int index) {
+    if (index < 0 || index >= (int)Items.size() || index == Selected) return;
+    Selected = index;
+    EnsureVisible(index);
+    if (Host) Host->PlayAnim();
+    if (Changed) Changed(Selected);
+}
+
+bool Tablist::Update(float dt) {
+    bool changed = Widget::Update(dt);
+    float maxOff = MaxOffset();
+    targetScroll_ = std::clamp(targetScroll_, 0.f, maxOff);
+    if (std::abs(targetScroll_ - scroll_) > .01f) {
+        float k = 1.f - std::exp(-dt / .085f);
+        scroll_ += (targetScroll_ - scroll_) * k;
+        if (std::abs(targetScroll_ - scroll_) < .4f) scroll_ = targetScroll_;
+        changed = true;
+        AnimDirty = true;
+    }
+
+    auto rs = TabRects();
+    if (!rs.empty()) {
+        int i = std::clamp(Selected, 0, (int)rs.size() - 1);
+        D2D1_RECT_F r = rs[i];
+        if (indL_ < 0.f) {
+            indL_ = r.left;
+            indR_ = r.right;
+        }
+        float tl = r.left, tr = r.right;
+        if (std::abs(tl - indL_) > .01f || std::abs(tr - indR_) > .01f) {
+            float k = 1.f - std::exp(-dt / .13f);
+            indL_ += (tl - indL_) * k;
+            indR_ += (tr - indR_) * k;
+            if (std::abs(tl - indL_) < .3f) indL_ = tl;
+            if (std::abs(tr - indR_) < .3f) indR_ = tr;
+            changed = true;
+            AnimDirty = true;
+        }
+    }
+    return changed;
+}
+
+void Tablist::Paint(PaintCtx& ctx) {
+    if (Items.empty()) return;
+    const Tokens& t = ctx.t;
+    auto rs = TabRects();
+    ctx.g.PushClip(fr_);
+
+    if (!Vertical)
+        ctx.g.Line(fr_.left, fr_.bottom - 1.f, fr_.right, fr_.bottom - 1.f, t.divider, 1.f);
+
+    for (size_t i = 0; i < rs.size() && i < Items.size(); ++i) {
+        D2D1_RECT_F r = rs[i];
+        if (Vertical) { r.top -= scroll_; r.bottom -= scroll_; }
+        else { r.left -= scroll_; r.right -= scroll_; }
+        if (r.bottom <= fr_.top || r.top >= fr_.bottom || r.right <= fr_.left || r.left >= fr_.right)
+            continue;
+
+        bool on = int(i) == Selected;
+        bool hot = int(i) == Hot && !on;
+        if (hot)
+            ctx.g.RoundRect(D2D1_RECT_F{ r.left + 2.f, r.top + 2.f, r.right - 2.f, r.bottom - 2.f },
+                            4.f, CtrlHover(t));
+
+        float tx = r.left + 10.f;
+        if (i < Glyphs.size() && !Glyphs[i].empty()) {
+            ctx.g.Glyph(D2D1_RECT_F{ tx, r.top, tx + 18.f, r.bottom }, Glyphs[i], 13.f,
+                        on ? t.wz : t.text2, HAlign::Center, VAlign::Middle);
+            tx += 20.f;
+        }
+        ctx.g.TextTrim(D2D1_RECT_F{ tx, r.top, r.right - 8.f, r.bottom }, Items[i], 13.f,
+                       on ? 600 : 400, on ? t.wz : (hot ? Mix(t.text2, t.wz, .55f) : t.text2),
+                       HAlign::Left, VAlign::Middle);
+    }
+
+    // 溢出提示：左右边缘各一颗小圆片，明确告诉用户还能横向滚。
+    float maxOff = MaxOffset();
+    if (!Vertical && maxOff > 0.f) {
+        float cy = (fr_.top + fr_.bottom) * .5f;
+        auto chip = [&](float cx, bool left) {
+            D2D1_RECT_F r{ cx - 9.f, cy - 9.f, cx + 9.f, cy + 9.f };
+            ctx.g.RoundRect(r, 9.f, Ctrl(t));
+            ctx.g.StrokeRect(r, 9.f, t.border, 1.f);
+            ctx.g.Glyph(r, left ? L"\uE76B" : L"\uE76C", 9.f, t.text2,
+                        HAlign::Center, VAlign::Middle);
+        };
+        if (scroll_ > 1.f) chip(fr_.left + 14.f, true);
+        if (scroll_ < maxOff - 1.f) chip(fr_.right - 14.f, false);
+    }
+
+    // 选中指示条：水平 2px 下划线，垂直 3px 左侧条。
+    if (indL_ >= 0.f) {
+        D2D1_RECT_F ind{ indL_, fr_.top, indR_, fr_.top };
+        if (Vertical) {
+            int i = std::clamp(Selected, 0, (int)rs.size() - 1);
+            ind.top = rs[i].top + 4.f - scroll_;
+            ind.bottom = rs[i].bottom - 4.f - scroll_;
+            ind.left = fr_.left + 1.f;
+            ind.right = ind.left + 3.f;
+            ctx.g.RoundRect(ind, 1.5f, t.accent);
+        } else {
+            ind.left = indL_ + 6.f - scroll_;
+            ind.right = indR_ - 6.f - scroll_;
+            ind.top = fr_.bottom - 2.f;
+            ind.bottom = fr_.bottom;
+            ctx.g.RoundRect(ind, 1.f, t.accent);
+        }
+    }
+
+    ctx.g.PopClip();
+}
+
+void Tablist::OnClickAt(float x, float y) {
+    int i = IndexAt(x, y);
+    if (i >= 0) Select(i);
+}
+
+void Tablist::OnMouseMoveAt(float x, float y) {
+    int i = IndexAt(x, y);
+    if (i == Hot) return;
+    Hot = i;
+    if (Host) Host->InvalidateRectD(fr_);
+}
+
+void Tablist::OnHover(bool) {
+    Hot = -1;
+}
+
+void Tablist::OnKeyDown(int vk) {
+    if (Items.empty()) return;
+    int n = (int)Items.size();
+    int target = Selected;
+    if (Vertical) {
+        if (vk == VK_UP) target = std::max(0, Selected - 1);
+        else if (vk == VK_DOWN) target = std::min(n - 1, Selected + 1);
+    } else {
+        if (vk == VK_LEFT) target = std::max(0, Selected - 1);
+        else if (vk == VK_RIGHT) target = std::min(n - 1, Selected + 1);
+    }
+    if (vk == VK_HOME) target = 0;
+    else if (vk == VK_END) target = n - 1;
+    Select(target);
+}
+
+void Tablist::OnWheel(float dy, float, float) {
+    if (!Scrollable) return;
+    float maxOff = MaxOffset();
+    if (maxOff <= 0.f) return;
+    targetScroll_ = std::clamp(targetScroll_ - dy * 40.f, 0.f, maxOff);
+    if (Host) { Host->PlayAnim(); Host->InvalidateRectD(fr_); }
+}
+
+// ---------------- Breadcrumb ----------------
+
+Breadcrumb::Breadcrumb(std::vector<std::wstring> items) : Items(std::move(items)) {
+    H = 24.f;
+    Interactive = true;
+}
+
+D2D1_SIZE_F Breadcrumb::Desired(float availW, float availH) {
+    (void)availH;
+    float w = 0.f;
+    const float sepW = 8.f;
+    for (size_t i = 0; i < Items.size(); ++i) {
+        w += Tw(Items[i], 13.f, i + 1 == Items.size() ? 600 : 400);
+        if (i + 1 < Items.size()) w += Gap * 2.f + sepW;
+    }
+    return D2D1::SizeF(W > 0 ? W : w, H > 0 ? H : 24.f);
+}
+
+std::vector<std::pair<int, D2D1_RECT_F>> Breadcrumb::Crumbs() const {
+    std::vector<std::pair<int, D2D1_RECT_F>> out;
+    if (Items.empty()) return out;
+
+    const float sepW = 8.f;
+    auto tw = [&](int i) {
+        return Tw(i == -1 ? L"…" : Items[(size_t)i], 13.f,
+                  i >= 0 && i + 1 == (int)Items.size() ? 600 : 400) + 2.f;
+    };
+    auto between = [&]() { return Gap * 2.f + sepW; };
+
+    std::vector<int> ids;
+    float total = 0.f;
+    for (size_t i = 0; i < Items.size(); ++i) {
+        total += tw((int)i);
+        if (i + 1 < Items.size()) total += between();
+    }
+    float avail = std::max(40.f, fr_.right - fr_.left);
+
+    if (total <= avail) {
+        for (size_t i = 0; i < Items.size(); ++i) ids.push_back((int)i);
+    } else if (Items.size() <= 1) {
+        ids.push_back(0);
+    } else {
+        // 先保留第一项 + 省略号 + 最后一项，再从尾部往前塞，能塞几个是几个。
+        float need = tw(0) + between() + tw(-1) + between() + tw((int)Items.size() - 1);
+        if (need <= avail) {
+            int start = (int)Items.size() - 1;
+            while (start - 1 > 0) {
+                float add = tw(start - 1) + between();
+                if (need + add > avail) break;
+                need += add;
+                --start;
+            }
+            ids.push_back(0);
+            ids.push_back(-1);
+            for (int k = start; k < (int)Items.size(); ++k) ids.push_back(k);
+        } else if (Items.size() == 2) {
+            ids.push_back(1);
+        } else {
+            ids.push_back((int)Items.size() - 1);
+        }
+    }
+
+    float x = fr_.left;
+    for (size_t k = 0; k < ids.size(); ++k) {
+        int id = ids[k];
+        float w = tw(id);
+        D2D1_RECT_F r{ x, fr_.top, x + w, fr_.bottom };
+        out.push_back({ id, r });
+        x += w;
+        if (k + 1 < ids.size()) {
+            x += Gap;
+            D2D1_RECT_F sep{ x, fr_.top, x + sepW, fr_.bottom };
+            out.push_back({ -2, sep });   // -2 是分隔符
+            x += sepW + Gap;
+        }
+    }
+    return out;
+}
+
+int Breadcrumb::IndexAt(float x, float y) const {
+    for (auto& c : Crumbs()) {
+        if (c.first == -2) continue;
+        D2D1_RECT_F r = c.second;
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return c.first;
+    }
+    return -3;
+}
+
+void Breadcrumb::Paint(PaintCtx& ctx) {
+    const Tokens& t = ctx.t;
+    for (auto& c : Crumbs()) {
+        D2D1_RECT_F r = c.second;
+        if (c.first == -2) {
+            ctx.g.Glyph(r, L"\uE76C", 9.f, t.text3, HAlign::Center, VAlign::Middle);
+            continue;
+        }
+        int i = c.first;
+        bool cur = i == (int)Items.size() - 1;
+        bool hot = i >= 0 && i == Hot && !cur;
+        if (hot)
+            ctx.g.RoundRect(D2D1_RECT_F{ r.left - 3.f, r.top + 1.f, r.right + 3.f, r.bottom - 1.f },
+                            3.f, CtrlHover(t));
+        ctx.g.TextTrim(r, i == -1 ? L"…" : Items[(size_t)i], 13.f, cur ? 600 : 400,
+                       cur ? t.wz : (hot ? t.accent : t.text2), HAlign::Left, VAlign::Middle);
+    }
+}
+
+void Breadcrumb::OnClickAt(float x, float y) {
+    int i = IndexAt(x, y);
+    if (i >= 0 && i < (int)Items.size() - 1 && Clicked) Clicked(i);
+}
+
+void Breadcrumb::OnMouseMoveAt(float x, float y) {
+    int i = IndexAt(x, y);
+    if (i < 0) i = -1;
+    if (i == Hot) return;
+    Hot = i;
+    if (Host) Host->InvalidateRectD(fr_);
+}
+
+void Breadcrumb::OnHover(bool) { Hot = -1; }
+
+CursorShape Breadcrumb::CursorAt(float x, float y) const {
+    int i = IndexAt(x, y);
+    return i >= 0 && i < (int)Items.size() - 1 ? CursorShape::Hand : CursorShape::Arrow;
 }
 
 // ---------------- Badge ----------------

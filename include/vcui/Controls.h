@@ -128,6 +128,10 @@ public:
     bool Password = false;    // 只影响显示，Text 里仍是原文
     bool ReadOnly = false;    // 可选中 / 复制 / 滚动，但不能改
     int MaxLength = 0;        // 0 = 不限
+    float RightPad = 12.f;    // 文本区右侧留白（复合控件要让出按钮时调大）
+    std::function<bool(int)> KeyFilter;      // 返回 true 表示键已被外层消费
+    std::function<bool(wchar_t)> CharFilter; // 返回 false 表示这个字符不能输入
+    std::function<void(bool)> FocusChanged;  // 焦点变化（提交编辑用）
 
     Input();
     explicit Input(std::wstring placeholder);
@@ -176,6 +180,42 @@ private:
     void DelSelection();
     int PosFromX(float x);
     void SyncCaretToIme(bool keepAnchor);
+};
+
+// 数字微调框：输入框 + 右侧上下步进按钮。支持直接输入、上下键 / PageUp / PageDown、
+// 失焦或回车时按 Min/Max 夹紧并格式化；Wrap 打开时到端点会绕回。
+class VCUI_API SpinButton : public Widget {
+public:
+    double Value = 0.0;
+    double Min = 0.0;
+    double Max = 100.0;
+    double Step = 1.0;
+    int Precision = 0;          // 小数位数，0 表示整数
+    bool Wrap = false;
+    bool ShowButtons = true;
+    bool ReadOnly = false;
+
+    SpinButton();
+    SpinButton(double value, double min, double max, double step = 1.0, int precision = 0);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void LayoutChildren() override;
+    void Paint(PaintCtx& ctx) override;
+
+    // 外部改值；notify 为真时回调 Changed
+    void SetValue(double v, bool notify = false);
+    // 按 Step 走一格，mult 可给 10 表示 PageUp/PageDown
+    void StepBy(int dir, int mult = 1);
+    std::function<void(double)> Changed;
+
+private:
+    std::shared_ptr<Input> edit_;
+    std::shared_ptr<Widget> up_, down_;
+    void Init();
+    void SyncText();
+    bool ParseEdit(double& out) const;
+    void Commit();
+    void OnEditChanged();
 };
 
 // 0..1 滑动条，支持点击与拖拽。
@@ -239,6 +279,43 @@ public:
 
 private:
     std::vector<D2D1_RECT_F> SegRects(D2D1_RECT_F rc) const;
+};
+
+// 页内标签页：水平下划线指示 / 垂直侧边条；可带图标，超出宽度或高度时可滚动。
+// NavigationView 管整页导航，Tablist 管一页里的同级分区。
+class VCUI_API Tablist : public Widget {
+public:
+    std::vector<std::wstring> Items;
+    std::vector<std::wstring> Glyphs;   // 可空；与 Items 一一对应
+    int Selected = 0;
+    int Hot = -1;
+    bool Vertical = false;
+    bool Scrollable = true;
+
+    Tablist() { H = 40.f; Interactive = true; }
+    explicit Tablist(std::vector<std::wstring> items, int selected = 0);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    bool Update(float dt) override;
+    void OnClickAt(float x, float y) override;
+    void OnMouseMoveAt(float x, float y) override;
+    void OnHover(bool on) override;
+    void OnKeyDown(int vk) override;
+    void OnWheel(float dy, float x, float y) override;
+    CursorShape CursorAt(float, float) const override { return CursorShape::Hand; }
+    bool Focusable() const override { return true; }
+    bool WantsWheel() const override { return Scrollable && MaxOffset() > 0.f; }
+    std::function<void(int)> Changed;
+
+private:
+    std::vector<D2D1_RECT_F> TabRects() const;
+    int IndexAt(float x, float y) const;
+    float MaxOffset() const;
+    void Select(int index);
+    void EnsureVisible(int index);
+    float scroll_ = 0.f, targetScroll_ = 0.f;
+    float indL_ = -1.f, indR_ = -1.f;   // 选中指示条的动画位置（内容坐标）
 };
 
 class VCUI_API Badge : public Widget {
@@ -759,6 +836,30 @@ private:
 };
 
 // ---------------- 导航视图 ----------------
+// 面包屑：路径层级导航。最后一项是当前页（不可点），点击前面的层级回调索引。
+// 宽度不够时自动收成「第一项 / … / 末尾几项」，不会把最后一项挤掉。
+class VCUI_API Breadcrumb : public Widget {
+public:
+    std::vector<std::wstring> Items;
+    float Gap = 6.f;
+    int Hot = -1;
+    Breadcrumb() { H = 24.f; Interactive = true; }
+    explicit Breadcrumb(std::vector<std::wstring> items);
+
+    D2D1_SIZE_F Desired(float availW, float availH) override;
+    void Paint(PaintCtx& ctx) override;
+    void OnClickAt(float x, float y) override;
+    void OnMouseMoveAt(float x, float y) override;
+    void OnHover(bool on) override;
+    CursorShape CursorAt(float x, float y) const override;
+    std::function<void(int)> Clicked;
+
+private:
+    // index = -1 表示收起的省略号项
+    std::vector<std::pair<int, D2D1_RECT_F>> Crumbs() const;
+    int IndexAt(float x, float y) const;
+};
+
 class VCUI_API NavigationView : public Widget {
 public:
     std::vector<std::wstring> Items;

@@ -161,7 +161,7 @@ return vcui::CreateAppWindow(o);
 
 ## 控件
 
-`include/vcui/Controls.h` 现在有 29 个控件 + 菜单/表格的数据结构 + 4 个反馈 / 窗口类，全部自绘、全部走同一套 Token/Metrics：
+`include/vcui/Controls.h` 现在有 32 个控件 + 菜单/表格的数据结构 + 4 个反馈 / 窗口类，全部自绘、全部走同一套 Token/Metrics：
 
 | 控件 | 关键字段 / 回调 |
 |---|---|
@@ -170,12 +170,14 @@ return vcui::CreateAppWindow(o);
 | `IconButton` | `Glyph`、`GlyphSize`、`Ghost`(无底色，悬停才亮)、`Clicked` |
 | `Checkbox` | `On`、`Text`、`Changed(bool)` |
 | `Switch` | `On`、`Changed(bool)`；滑块位置带缓动 |
-| `Input` | `Text`、`Placeholder`、`Caret`、`SelAnchor`、`MaxWidth`、`Changed(str)`、`Submitted` |
+| `Input` | `Text`、`Placeholder`、`Caret`、`SelAnchor`、`MaxWidth`、`RightPad`、`Changed(str)`、`Submitted`；`KeyFilter` / `CharFilter` 给复合控件拦键和字符 |
+| `SpinButton` | `Value`、`Min`、`Max`、`Step`、`Precision`、`Wrap`、`ShowButtons`、`ReadOnly`、`Changed(double)`、`SetValue()`；输入框 + 右侧上下步进，↑↓ / PageUp / PageDown 步进，失焦夹紧并格式化 |
 | `Slider` | `Value`(0..1)、`Changed(float)`；点轨道即吸附，键盘可步进 |
 | `Progress` | `Value`(0..1)，值变化带缓动；`Indeterminate = true` 切不确定态——一段 accent 在轨道里来回循环，不用手动喂进度 |
 | `Spinner` | `Size`、`Dots`、`DotScale`、`Color`（默认 accent）、`Speed`；一圈小点循环旋转，亮度按序递增形成「追尾」，`Update` 常返回 true 保证帧循环不睡 |
 | `Skeleton` | `Radius`、`Period`、`Delay`、`Base`；占位块按余弦呼吸，`Skeleton(h)` 构造时直接给高度，多条错开 `Delay` 就是波次感 |
 | `Segmented` | `Items`、`Active`、`Changed(int)`；选中胶囊在段间滑动 |
+| `Tablist` | `Items`、`Glyphs`、`Selected`、`Vertical`、`Scrollable`、`Changed(int)`；水平 2px 下划线 / 垂直 3px 侧边条，指示条和滚动都带缓动，标签溢出时滚轮横滚并自动把选中项滚进视口 |
 | `TextArea` | `Text`、`Placeholder`、`FontSize`、`MinHeight`、`ReadOnly`、`MaxLength`、`Caret` / `SelAnchor`、`Changed(str)`；换行、竖向滚动、拖选 / 双击选词、多级撤销、IME 组合串跟随光标 |
 | `RadioButton` | `Text`、`Checked`、`Changed(bool)`；同一父容器下自动互斥 |
 | `ToggleButton` | `Text`、`Glyph`、`Checked`、`Changed(bool)`；按下切换、选中有 accent 底 |
@@ -184,6 +186,7 @@ return vcui::CreateAppWindow(o);
 | `Menu` | `Items`（`MenuItem`：文字 / 图标 / 快捷键 / 分隔线 / 禁用 / Danger）、`Chosen(int)`；`Menu::Open(menu, owner, x, y)` 挂到 Overlay，自动避让屏幕边缘、上下翻转；同一实例可反复 `Open`，关闭后无需重建 |
 | `CommandBar` | `Items`（`CommandItem`：文字 / 图标 / 分隔线 / Toggle）、`Command(int)`；一条扁平命令栏，选中项 accentSoft 底 |
 | `NavigationView` | `Items`、`Glyphs`、`Selected`、`PaneOpen`、`PaneWidth`、`ShowSearch`、`Changed(int)`、`BuildPage(int)`；侧栏可折叠、搜索过滤、内容区自动换页 |
+| `Breadcrumb` | `Items`、`Gap`、`Clicked(int)`；最后一项是当前页不可点，宽度不够自动收成「第一项 / … / 末尾几项」，当前页始终保留 |
 | `Table` | `Columns`（`TableColumn`：标题 / 宽 / 对齐 / 可排序）、`Rows`、`SortColumn` / `SortAsc`、`Selected`、`RowClicked(int)`、`Sorted(int,bool)`；数据行走 `VirtualList`，列宽弹性分配，点表头排序 |
 | `Expander` | `Header`、`Body`、`Expanded`、`Changed(bool)`；高度和箭头带缓动 |
 | `SettingsCard` | `Title`、`Description`、`Glyph`、`Action`(右侧控件)、`Clickable`、`Clicked` |
@@ -363,9 +366,9 @@ t2->UseType(Type::Body1);                      // 14 / 20 Regular
 |---|---|
 | `Tab` / `Shift+Tab` | 在可聚焦控件间移动焦点（只走 `Focusable()` 为真的），顺序就是树序；焦点落到视口外时最近的 `ScrollView` 会自动滚过去 |
 | `Space` / `Enter` | 激活 `Button` / `IconButton` / `NavItem`；`Checkbox` / `Switch` 用 `Space` 切换 |
-| `←` `→` `↑` `↓` | `Slider` 步进 1%（按住 `Shift` 10%）、`Segmented` 换段、`Dropdown` 展开后换选中项、侧栏 `NavItem` 在单选组里上下移动 |
+| `←` `→` `↑` `↓` | `Slider` 步进 1%（按住 `Shift` 10%）、`Segmented` / `Tablist` 换项、`Dropdown` 展开后换选中项、`SpinButton` 上下步进、侧栏 `NavItem` 在单选组里上下移动 |
 | `Home` / `End` | 值到两端 / 段跳到首尾 / 滚动到顶底 |
-| `PgUp` / `PgDn` | 滑块 10% 步进、滚动容器翻页 |
+| `PgUp` / `PgDn` | 滑块 10% 步进 / `SpinButton` 10 格步进、滚动容器翻页 |
 | `F4` / `Alt+↓` | 展开或收起下拉框（Windows 惯例键） |
 | `Esc` | 先收起最上层弹层 / 对话框；没有弹层时转发给焦点控件 |
 
@@ -644,7 +647,7 @@ XGStudio-cpp-UI/
 │  ├─ Gfx.h               绘制上下文（自定义控件用）
 │  ├─ Widget.h            控件基类 / PaintCtx / 命中 / 动画
 │  ├─ Layout.h            Stack(VBox/HBox) / Card / Grid / Absolute / Divider / ScrollView
-│  ├─ Controls.h          29 个控件 + 菜单/表格数据结构 + 反馈层
+│  ├─ Controls.h          32 个控件 + 菜单/表格数据结构 + 反馈层
 │  ├─ Surface.h           宿主窗口（DPI / 帧循环 / 事件路由 / 焦点 / 覆盖层）
 │  └─ App.h               AppOptions + CreateAppWindow / CreateAppSurface / RunAppLoop
 ├─ src/                   实现（不对外）
