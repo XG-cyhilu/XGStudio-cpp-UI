@@ -578,7 +578,7 @@ cmake --build .build --config Release
 | 产物 | 说明 |
 |---|---|
 | `Release\vcui.lib` | 静态库（`VCUI_BUILD_SHARED=ON` 时为 `vcui.dll` + 导入库） |
-| `Release\VCUIFrameDemo.exe` | 控件库展示程序（总览 / 控件 / 布局 / 主题四页 + 子导航） |
+| `Release\VCUIFrameDemo.exe` | 控件库展示程序（总览 / 控件 / 布局 / 主题四页；控件页再分输入 / 选择 / 展示 / 导航 / 数据五个子标签） |
 | `Release\VCUIDemo.exe` | 全控件展示 |
 | `Release\VCUIMinimal.exe` | 最小用法示例 |
 | `Release\VCUIMultiWin.exe` | 多窗口 + 共享消息循环 |
@@ -649,7 +649,7 @@ XGStudio-cpp-UI/
 │  └─ App.h               AppOptions + CreateAppWindow / CreateAppSurface / RunAppLoop
 ├─ src/                   实现（不对外）
 ├─ demo/
-│  ├─ frame.cpp           控件库展示程序（四页 + 子导航，README 截图的来源）
+│  ├─ frame.cpp           控件库展示程序（四页 + 控件页五个子标签，README 截图的来源）
 │  ├─ main.cpp            全控件展示
 │  ├─ minimal.cpp         最小用法示例
 │  └─ multiwin.cpp        多窗口 + 共享消息循环
@@ -677,6 +677,7 @@ XGStudio-cpp-UI/
 | `VCUI_DEMO_DARK=1` | 深色启动 |
 | `VCUI_NAV_CENTER=1` | 顶栏导航改成最小居中 |
 | `VCUI_PAGE=0..3` | 指定启动页（总览 / 控件 / 布局 / 主题） |
+| `VCUI_CTL_TAB=0..4` | 控件页启动子标签（输入 / 选择 / 展示 / 导航 / 数据） |
 
 ## 已知未做
 

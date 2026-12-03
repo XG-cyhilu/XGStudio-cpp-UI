@@ -963,7 +963,7 @@ void Menu::Paint(PaintCtx& ctx) {
     for (size_t i = 0; i < Items.size(); ++i) {
         const MenuItem& it = Items[i];
         if (it.Separator) {
-            ctx.g.Line(fr_.left + 12.f, y + 4.f, fr_.right - 12.f, y + 4.f, t.divider, 1.f);
+            ctx.g.Line(fr_.left + 12.f, y + 4.f, fr_.right - 12.f, y + 4.f, t.border, 1.f);
             y += 9.f;
             continue;
         }        D2D1_RECT_F row{ fr_.left + 4.f, y, fr_.right - 4.f, y + rowH_ };

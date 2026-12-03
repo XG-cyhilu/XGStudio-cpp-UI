@@ -14,6 +14,7 @@
 //   VCUI_DEMO_DARK=1      深色
 //   VCUI_NAV_CENTER=1     顶栏导航"最小居中"，否则整栏
 //   VCUI_PAGE=0..3        启动页（总览/控件/布局/主题）
+//   VCUI_CTL_TAB=0..4     控件页子标签（输入/选择/展示/导航/数据）
 
 #include <windows.h>
 #include <functional>
@@ -57,6 +58,19 @@ static std::shared_ptr<Widget> DemoHead(const std::wstring& name, const std::wst
     return col;
 }
 
+// 从 exe 位置往上三级找项目根（.build\Release\exe → 项目根），用于读 docs 里的示例图。
+static std::wstring DemoAsset(const wchar_t* rel) {
+    wchar_t p[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, p, MAX_PATH);
+    std::wstring s = p;
+    for (int i = 0; i < 3; ++i) {
+        size_t k = s.find_last_of(L"\\/");
+        if (k == std::wstring::npos) break;
+        s.resize(k);
+    }
+    return s + L"\\" + rel;
+}
+
 // demo 内的推进器：每隔几秒给两条定值进度条换一次目标值，让缓动过程看得见。
 // Visible=false 所以不参与排布也不绘制，但仍会被 Tick 到（Widget::Update 不按 Visible 过滤）。
 class SweepTicker : public vcui::Widget {
@@ -82,6 +96,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     bool navCenter = GetEnvironmentVariableW(L"VCUI_NAV_CENTER", nullptr, 0) > 0;
     wchar_t pageBuf[8] = {};
     int startPage = GetEnvironmentVariableW(L"VCUI_PAGE", pageBuf, 8) > 0 ? _wtoi(pageBuf) : 0;
+    wchar_t tabBuf[8] = {};
+    int startCtlTab = GetEnvironmentVariableW(L"VCUI_CTL_TAB", tabBuf, 8) > 0 ? _wtoi(tabBuf) : 0;
+    if (startCtlTab < 0 || startCtlTab > 4) startCtlTab = 0;
 
     Surface app;
     app.SetMinSize(960, 620);
@@ -151,7 +168,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         auto stats = HBox(12.f);
         stats->H = 44.f;
         stats->Cross = Stack::Center;
-        stats->Add(std::make_shared<Badge>(L"21 个控件", Badge::Neutral));
+        stats->Add(std::make_shared<Badge>(L"29 个控件", Badge::Neutral));
         stats->Add(std::make_shared<Badge>(L"7 种容器", Badge::Neutral));
         stats->Add(std::make_shared<Badge>(L"14 档字级", Badge::Accent));
         stats->Add(std::make_shared<Badge>(L"浅/深 × 2 色板", Badge::Success));
@@ -164,15 +181,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     };
 
     // ---------------- 页 1：控件 ----------------
-    int ctlTab = 0;
+    int ctlTab = startCtlTab;
     std::function<void(int)> ShowControls;
     ShowControls = [&](int tab) {
         ctlTab = tab;
         sub->Visible = true;
         sub->Clear();
-        const wchar_t* tabs[3] = { L"输入类", L"选择类", L"展示类" };
-        const wchar_t* glyphs[3] = { L"\xE8D2", L"\xE73A", L"\xE8B6" };
-        for (int i = 0; i < 3; ++i) {
+        const wchar_t* tabs[5] = { L"输入类", L"选择类", L"展示类", L"导航类", L"数据类" };
+        const wchar_t* glyphs[5] = { L"\xE8D2", L"\xE73A", L"\xE8B6", L"\xE8A9", L"\xE8FD" };
+        for (int i = 0; i < 5; ++i) {
             auto n = std::make_shared<NavItem>(tabs[i], glyphs[i]);
             n->Active = (i == tab);
             n->Clicked = [&, i]() { if (ctlTab != i) { ShowControls(i); app.Invalidate(); } };
@@ -200,6 +217,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             in1->W = 360.f;
             b1->Add(in1);
             col->Add(b1);
+
+            auto b1b = VBox(10.f);
+            b1b->Add(DemoHead(L"TextArea",
+                              L"多行输入：自动换行、竖向滚动、拖选 / 双击选词、64 级撤销、IME 组合串跟随光标"));
+            auto ta = std::make_shared<TextArea>(L"写点什么，支持多行…");
+            ta->Text = L"第一行：Enter 换行，Ctrl+Z 撤销，Ctrl+A 全选。\n"
+                       L"第二行：鼠标可以拖选，双击选词，滚轮和滚动条都能走。\n"
+                       L"第三行：输入法组合串会跟着光标，候选窗也在光标附近。";
+            ta->W = 560.f;
+            ta->H = 150.f;
+            b1b->Add(ta);
+            col->Add(b1b);
 
             auto b2 = VBox(10.f);
             b2->Add(DemoHead(L"Slider", L"0..1 连续值，点击和拖拽都会回调 Changed"));
@@ -258,6 +287,48 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             b1->Add(srow2);
             col->Add(b1);
 
+            auto b1r = VBox(10.f);
+            b1r->Add(DemoHead(L"RadioButton", L"单选：同一父容器里自动互斥，换选项只亮一个"));
+            auto rrow = HBox(18.f);
+            rrow->Cross = Stack::Center;
+            auto rb1 = std::make_shared<RadioButton>(L"按频率", true);
+            auto rb2 = std::make_shared<RadioButton>(L"按时间");
+            auto rb3 = std::make_shared<RadioButton>(L"手动");
+            rrow->Add(rb1);
+            rrow->Add(rb2);
+            rrow->Add(rb3);
+            b1r->Add(rrow);
+            col->Add(b1r);
+
+            auto b1t = VBox(10.f);
+            b1t->Add(DemoHead(L"ToggleButton / HyperlinkButton",
+                              L"切换按钮带选中底色；超链接按钮是 accent 文字，悬停出下划线"));
+            auto trow = HBox(12.f);
+            trow->Cross = Stack::Center;
+            auto tb1 = std::make_shared<ToggleButton>(L"自动同步", true);
+            tb1->Glyph = L"\xE895";
+            auto tb2 = std::make_shared<ToggleButton>(L"仅 Wi-Fi");
+            auto hb = std::make_shared<HyperlinkButton>(L"查看更新日志");
+            hb->Clicked = [&app]() { app.ShowInfoBar(L"更新日志已在浏览器打开", InfoTone::Info, 3.f); };
+            trow->Add(tb1);
+            trow->Add(tb2);
+            trow->Add(hb);
+            b1t->Add(trow);
+            col->Add(b1t);
+
+            auto b1s = VBox(10.f);
+            b1s->Add(DemoHead(L"SplitButton",
+                              L"主按钮 + 右侧分裂区，点箭头把菜单挂在按钮下方（可点主按钮或任一项）"));
+            auto sb = std::make_shared<SplitButton>(L"导出",
+                                                    std::vector<std::wstring>{ L"导出为 PNG", L"导出为 SVG", L"复制到剪贴板" });
+            sb->W = 150.f;
+            sb->Clicked = [&app]() { app.ShowInfoBar(L"开始导出…", InfoTone::Info, 3.f); };
+            sb->ItemChosen = [&app](int i) {
+                app.ShowInfoBar(L"选择了第 " + std::to_wstring(i + 1) + L" 个导出格式", InfoTone::Success, 3.f);
+            };
+            b1s->Add(sb);
+            col->Add(b1s);
+
             auto b2 = VBox(10.f);
             b2->Add(DemoHead(L"ListRow", L"列表行：标题 + 副标题 + 右侧文字，超长尾部省略"));
             auto r1 = std::make_shared<ListRow>(L"这一条标题很长很长很长很长很长很长，用来验证尾部省略",
@@ -269,7 +340,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             b2->Add(r2);
             b2->Add(r3);
             col->Add(b2);
-        } else {
+        } else if (tab == 2) {
             auto b1 = VBox(10.f);
             b1->Add(DemoHead(L"Button", L"主按钮 / 普通 / 禁用 / 带字形"));
             auto brow = HBox(12.f);
@@ -339,6 +410,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             b5->Add(ell);
             col->Add(b5);
 
+            auto b5r = VBox(10.f);
+            b5r->Add(DemoHead(L"RichText",
+                              L"一段文字里混粗体 / 彩色 / 下划线 / 可点链接；换行、对齐、悬停手型都是 layout 自己算的"));
+            auto rich = std::make_shared<RichText>();
+            rich->Size = 16.f;
+            rich->W = 760.f;
+            rich->Runs = {
+                RichRun{ L"富文本：", 700 },
+                RichRun{ L"这是正文，", -1 },
+                RichRun{ L"这是加粗", 700 },
+                RichRun{ L"，", -1 },
+                RichRun{ L"这是强调色", -1, Hex(0x8764B8) },
+                RichRun{ L"，还有 ", -1 },
+                RichRun{ L"一个可点的链接", -1, D2D1_COLOR_F{ 0, 0, 0, 0 }, true, true,
+                         [&app]() { app.ShowInfoBar(L"链接被点击（回调在 RichRun 里）", InfoTone::Info, 3.f); } },
+                RichRun{ L"。", -1 },
+            };
+            b5r->Add(rich);
+            col->Add(b5r);
+
             // 反馈类：悬停提示 / 提示条 / 对话框
             auto b6 = VBox(10.f);
             b6->Add(DemoHead(L"Tooltip / InfoBar / Dialog",
@@ -384,6 +475,157 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             auto hint = L(L"对话框：点遮罩或按 Esc 关闭，按钮回调先执行再关闭。", Type::Caption1);
             b6->Add(hint);
             col->Add(b6);
+        } else if (tab == 3) {
+            auto b1 = VBox(10.f);
+            b1->Add(DemoHead(L"NavigationView",
+                             L"折叠侧栏 + 搜索过滤 + 内容区换页；点汉堡按钮看 48px 图标栏，搜索框按子串过滤"));
+            auto nav = std::make_shared<NavigationView>(
+                std::vector<std::wstring>{ L"主页", L"控件库", L"布局", L"主题", L"关于" });
+            nav->Glyphs = { L"\xE80F", L"\xE8B8", L"\xE8A9", L"\xE790", L"\xE946" };
+            nav->Selected = 2;
+            nav->BuildPage = [&app](int idx) {
+                auto page = VBox(10.f);
+                page->Pad(20.f);
+                std::wstring title = idx == 2 ? L"布局页" : (L"页面 " + std::to_wstring(idx + 1));
+                page->Add(L(title, Type::Subtitle1));
+                page->Add(L(L"内容区由 BuildPage 懒构建；切页只重建这一块，侧栏不动。", Type::Body1));
+                page->Add(std::make_shared<ListRow>(L"示例条目", L"列表行也可以塞进内容页", L"刚刚"));
+                page->Add(std::make_shared<Progress>(.46f));
+                return page;
+            };
+            nav->Select(2);
+            nav->W = 820.f;
+            nav->H = 420.f;
+            b1->Add(nav);
+            col->Add(b1);
+
+            auto b2 = VBox(10.f);
+            b2->Add(DemoHead(L"Menu",
+                             L"点按钮打开菜单；也可以右键下面的列表行开上下文菜单。自动夹边、下方放不下会翻到上方"));
+            auto menu = std::make_shared<Menu>(std::vector<MenuItem>{
+                MenuItem{ L"新建窗口", L"\xE710", L"Ctrl+N" },
+                MenuItem{ L"打开项目", L"\xE8E5", L"Ctrl+O" },
+                MenuItem{ L"", L"", L"", true },
+                MenuItem{ L"关闭全部", L"\xE711" },
+                MenuItem{ L"删除", L"\xE74D", L"Del", false, true, true },
+            });
+            menu->Chosen = [&app](int i) {
+                app.ShowInfoBar(L"菜单项 #" + std::to_wstring(i + 1) + L" 被点中", InfoTone::Info, 3.f);
+            };
+            auto mbtn = std::make_shared<Button>(L"打开菜单");
+            mbtn->Glyph = L"\xE712";
+            mbtn->Clicked = [&app, mbtn, menu]() {
+                D2D1_RECT_F f = mbtn->Frame();
+                Menu::Open(menu, mbtn.get(), f.left, f.bottom + 4.f);
+            };
+            auto ctxRow = std::make_shared<ListRow>(L"右键这一行", L"弹出上下文菜单，坐标来自 RightClicked", L"…");
+            ctxRow->W = 360.f;
+            auto ctxMenu = std::make_shared<Menu>(std::vector<MenuItem>{
+                MenuItem{ L"复制", L"\xE8C8", L"Ctrl+C" },
+                MenuItem{ L"重命名", L"\xE8AC", L"F2" },
+                MenuItem{ L"删除", L"\xE74D", L"Del", false, true, true },
+            });
+            ctxMenu->Chosen = [&app](int i) {
+                app.ShowInfoBar(L"上下文菜单第 " + std::to_wstring(i + 1) + L" 项", InfoTone::Info, 3.f);
+            };
+            ctxRow->RightClicked = [&app, ctxRow, ctxMenu](float x, float y) {
+                Menu::Open(ctxMenu, ctxRow.get(), x, y);
+            };
+            auto mrow = HBox(12.f);
+            mrow->Cross = Stack::Center;
+            mrow->Add(mbtn);
+            mrow->Add(ctxRow);
+            b2->Add(mrow);
+            col->Add(b2);
+
+            auto b3 = VBox(10.f);
+            b3->Add(DemoHead(L"CommandBar",
+                             L"一条扁平命令栏：图标 + 文字、分隔线、Toggle 项；点同步看选中底色切换"));
+            auto cmd = std::make_shared<CommandBar>(std::vector<CommandItem>{
+                CommandItem{ L"运行", L"\xE768" },
+                CommandItem{ L"停止", L"\xE71A", true, false, false, false },
+                CommandItem{ L"", L"", true, true },
+                CommandItem{ L"同步", L"\xE895", true, false, true, true },
+            });
+            cmd->Command = [&app](int i) {
+                app.ShowInfoBar(L"CommandBar 命令 #" + std::to_wstring(i + 1), InfoTone::Info, 3.f);
+            };
+            cmd->W = 380.f;
+            b3->Add(cmd);
+            col->Add(b3);
+        } else {
+            auto b1 = VBox(10.f);
+            b1->Add(DemoHead(L"Table",
+                             L"表头点一下排序（数字串按数值比），行走向 VirtualList；选中行 accentSoft，滚轮可滚"));
+            auto table = std::make_shared<Table>();
+            table->Columns = {
+                { L"文件名", -1.f, HAlign::Left, true },
+                { L"大小", 90.f, HAlign::Right, true },
+                { L"状态", 90.f, HAlign::Center, true },
+                { L"修改时间", 140.f, HAlign::Left, true },
+            };
+            table->Rows = {
+                { L"vcui.lib", L"1.2 MB", L"完成", L"12-03 09:12" },
+                { L"VCUIFrameDemo.exe", L"842 KB", L"完成", L"12-03 09:14" },
+                { L"rasterize.cpp", L"18 KB", L"编译中", L"12-03 09:20" },
+                { L"tokencheck.exe", L"96 KB", L"完成", L"12-02 22:41" },
+                { L"Controls.Extra.cpp", L"31 KB", L"新增", L"12-03 09:31" },
+                { L"screenshot.png", L"2.0 MB", L"完成", L"12-01 18:03" },
+            };
+            table->Selected = 2;
+            table->Sort(0, true);
+            table->RowClicked = [&app](int row) {
+                app.ShowInfoBar(L"选中表格第 " + std::to_wstring(row + 1) + L" 行", InfoTone::Info, 3.f);
+            };
+            table->W = 820.f;
+            table->H = 300.f;
+            b1->Add(table);
+            col->Add(b1);
+
+            auto b2 = VBox(10.f);
+            b2->Add(DemoHead(L"Expander / SettingsCard",
+                             L"折叠面板高度和箭头带缓动；设置卡片是图标 + 标题 / 说明 + 右侧动作控件"));
+            auto body = VBox(6.f);
+            body->Add(L(L"• 启用硬件加速（D3D11 / 不是 WARP）", Type::Caption1));
+            body->Add(L(L"• 关闭窗口时保留缓存目录", Type::Caption1));
+            body->Add(L(L"• 这一块是 Body，Expander 负责测量和展开动画", Type::Caption1));
+            auto exp = std::make_shared<Expander>(L"高级选项", body);
+            exp->Expanded = true;
+            exp->W = 820.f;
+            exp->H = 140.f;
+            b2->Add(exp);
+
+            auto sw = std::make_shared<Switch>(true);
+            auto card = std::make_shared<SettingsCard>(L"深色模式", L"跟随系统或手动切换主题", sw);
+            card->Glyph = L"\xE706";
+            card->Clicked = [&app]() { app.ShowInfoBar(L"设置卡片整行可点", InfoTone::Info, 3.f); };
+            card->W = 820.f;
+            card->H = 72.f;
+            b2->Add(card);
+            col->Add(b2);
+
+            auto b3 = VBox(10.f);
+            b3->Add(DemoHead(L"Image / Avatar",
+                             L"WIC 解码本地图片，后台线程解码完自动重绘；Avatar 有图裁圆，无图取首字母"));
+            auto media = HBox(20.f);
+            media->Cross = Stack::Center;
+            auto img = std::make_shared<Image>(DemoAsset(L"docs\\controls-showcase.png"));
+            img->Fit = Image::FitMode::Cover;
+            img->Radius = 10.f;
+            img->W = 300.f;
+            img->H = 170.f;
+            media->Add(img);
+
+            auto av1 = std::make_shared<Avatar>(L"XG Studio", L"");
+            auto av2 = std::make_shared<Avatar>(L"大肥鱼", L"");
+            av2->Size = 48.f;
+            auto av3 = std::make_shared<Avatar>(L"图片头像", DemoAsset(L"docs\\avatar-sample.png"));
+            av3->Size = 48.f;
+            media->Add(av1);
+            media->Add(av2);
+            media->Add(av3);
+            b3->Add(media);
+            col->Add(b3);
         }
 
         scroll->Add(col);
