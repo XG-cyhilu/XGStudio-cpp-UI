@@ -384,28 +384,17 @@ void ScrollView::LayoutChildren() {
 bool ScrollView::Update(float dt) {
     bool changed = Widget::Update(dt);
 
-    // 惯性：滚轮给速度，位置按速度推进、速度指数衰减；渐停后交回目标值缓动。
-    auto step = [&](float& pos, float& vel, float target, float maxS) {
-        if (std::abs(vel) > 1.f) {
-            pos += vel * dt;
-            vel *= std::exp(-dt / .30f);
-            if (pos <= 0.f) { pos = 0.f; vel = 0.f; }
-            else if (pos >= maxS) { pos = maxS; vel = 0.f; }
-            if (std::abs(vel) < 2.f) vel = 0.f;
-            target = pos;
-            return true;
-        }
-        if (pos != target) {
-            float k = 1.f - std::exp(-dt / .085f);
-            pos += (target - pos) * k;
-            if (std::abs(target - pos) < .5f) pos = target;
-            return true;
-        }
-        return false;
+    // 滚轮只给目标位置，不再带惯性速度：一格 48px，停在哪儿就是哪儿。
+    auto step = [&](float& pos, float target) {
+        if (pos == target) return false;
+        float k = 1.f - std::exp(-dt / .085f);
+        pos += (target - pos) * k;
+        if (std::abs(target - pos) < .5f) pos = target;
+        return true;
     };
 
-    bool movedY = step(ScrollY, velY_, TargetY, MaxScroll());
-    bool movedX = Horizontal && step(ScrollX, velX_, TargetX, MaxScrollX());
+    bool movedY = step(ScrollY, TargetY);
+    bool movedX = Horizontal && step(ScrollX, TargetX);
     if (movedY || movedX) {
         LayoutChildren();
         AnimDirty = true;
@@ -428,16 +417,25 @@ bool ScrollView::Update(float dt) {
 }
 
 void ScrollView::OnWheel(float dy, float, float) {
-    TargetY = ScrollY;                 // 交给惯性推进，避免和缓动目标打架
-    velY_ -= dy * 160.f;
+    // 一格 = 48px，直接落位；没有惯性，松手就停在当前位置。
+    float next = std::clamp(ScrollY - dy * 48.f, 0.f, MaxScroll());
     barHold_ = .9f;
+    if (next == ScrollY) return;
+    ScrollY = TargetY = next;
+    LayoutChildren();
+    AnimDirty = true;
+    if (Host) Host->InvalidateRectD(fr_);
 }
 
 void ScrollView::OnHWheel(float dx, float, float) {
     if (!Horizontal) { OnWheel(dx, 0, 0); return; }
-    TargetX = ScrollX;
-    velX_ -= dx * 160.f;
+    float next = std::clamp(ScrollX - dx * 48.f, 0.f, MaxScrollX());
     barHold_ = .9f;
+    if (next == ScrollX) return;
+    ScrollX = TargetX = next;
+    LayoutChildren();
+    AnimDirty = true;
+    if (Host) Host->InvalidateRectD(fr_);
 }
 
 void ScrollView::OnKeyDown(int vk) {
@@ -455,7 +453,6 @@ void ScrollView::OnKeyDown(int vk) {
     next = std::clamp(next, 0.f, MaxScroll());
     if (std::abs(next - TargetY) < .5f && std::abs(next - ScrollY) < .5f) return;
     TargetY = next;
-    velY_ = 0.f;
     barHold_ = .9f;
     if (Host) { Host->PlayAnim(); Host->InvalidateRectD(fr_); }
 }
@@ -470,7 +467,6 @@ void ScrollView::ScrollIntoView(D2D1_RECT_F rc) {
     next = std::clamp(next, 0.f, MaxScroll());
     if (std::abs(next - TargetY) < .5f) return;
     TargetY = next;
-    velY_ = 0.f;
     barHold_ = .9f;
 }
 
@@ -505,7 +501,6 @@ void ScrollView::OnDrag(float x, float y) {
         float left = x - grab_;
         float r = std::clamp((left - tr.left) / travel, 0.f, 1.f);
         ScrollX = TargetX = r * MaxScrollX();
-        velX_ = 0.f;
         LayoutChildren();
         barHold_ = .9f;
         AnimDirty = true;
@@ -519,7 +514,6 @@ void ScrollView::OnDrag(float x, float y) {
     float top = y - grab_;
     float r = std::clamp((top - tr.top) / travel, 0.f, 1.f);
     ScrollY = TargetY = r * MaxScroll();
-    velY_ = 0.f;
     LayoutChildren();
     barHold_ = .9f;
     AnimDirty = true;

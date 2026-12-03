@@ -283,6 +283,14 @@ void Surface::SetAccent(D2D1_COLOR_F a) {
 
 void Surface::AddOverlay(std::shared_ptr<Widget> w) {
     if (!w) return;
+    // 同一个 Widget 可能在上次 Close 后还挂在 overlays_ 里等帧尾回收；
+    // 复用同一实例重新打开时先摘掉旧条目，避免同一指针被绘制/命中两次。
+    for (auto it = overlays_.begin(); it != overlays_.end(); ++it) {
+        if (it->get() == w.get()) {
+            overlays_.erase(it);
+            break;
+        }
+    }
     AttachTree(w.get(), this, &g_);
     overlays_.push_back(std::move(w));
     Invalidate();

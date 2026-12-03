@@ -140,8 +140,6 @@ private:
     float grab_ = 0.f;        // 抓手相对滑块顶部的偏移
     float aBar = 0.f;         // 滚动条显现权重 0..1
     float barHold_ = 0.f;     // 滚动静默期（秒），期间保持显示
-    float velY_ = 0.f;        // 惯性速度（DIP/s），滚轮甩动后衰减
-    float velX_ = 0.f;
 };
 
 } // namespace vcui

@@ -895,6 +895,12 @@ void Menu::Open(std::shared_ptr<Menu> menu, Widget* owner, float x, float y) {
     Surface* host = owner->Host;
     menu->owner_ = owner;
     menu->GFX = owner->GFX;
+    // 同一个 Menu 实例可以反复 Open：上次 Close 会打 Dead 标并等帧尾回收，
+    // 复用前必须把标记和入场动画复位，否则新挂上去的菜单会被当成已删而立刻摘掉。
+    menu->Dead = false;
+    menu->Visible = true;
+    menu->aIn_ = 0.f;
+    menu->Opacity = 0.f;
     menu->Measure();
     menu->W = menu->menuW_;
     menu->H = menu->menuH_;
@@ -945,6 +951,9 @@ bool Menu::Update(float dt) {
         aIn_ += dt * 18.f;
         if (aIn_ > 1.f) aIn_ = 1.f;
         dirty = true;
+        // 菜单是覆盖层、不是页面控件：不标 AnimDirty 的话 Tick 只看到“有动画”
+        // 却算不出重绘区域，最后只走 40ms 后台泵，新挂的菜单会一直透明。
+        AnimDirty = true;
     }
     Opacity = aIn_;
     return dirty;

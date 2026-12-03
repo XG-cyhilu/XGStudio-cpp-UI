@@ -181,7 +181,7 @@ return vcui::CreateAppWindow(o);
 | `ToggleButton` | `Text`、`Glyph`、`Checked`、`Changed(bool)`；按下切换、选中有 accent 底 |
 | `HyperlinkButton` | `Text`、`Size`、`Clicked`；accent 色，悬停出下划线 |
 | `SplitButton` | `Text`、`Glyph`、`Items`(下拉项)、`Clicked`、`ItemChosen(int)`；右端分裂区复用 `Menu` |
-| `Menu` | `Items`（`MenuItem`：文字 / 图标 / 快捷键 / 分隔线 / 禁用 / Danger）、`Chosen(int)`；`Menu::Open(menu, owner, x, y)` 挂到 Overlay，自动避让屏幕边缘、上下翻转 |
+| `Menu` | `Items`（`MenuItem`：文字 / 图标 / 快捷键 / 分隔线 / 禁用 / Danger）、`Chosen(int)`；`Menu::Open(menu, owner, x, y)` 挂到 Overlay，自动避让屏幕边缘、上下翻转；同一实例可反复 `Open`，关闭后无需重建 |
 | `CommandBar` | `Items`（`CommandItem`：文字 / 图标 / 分隔线 / Toggle）、`Command(int)`；一条扁平命令栏，选中项 accentSoft 底 |
 | `NavigationView` | `Items`、`Glyphs`、`Selected`、`PaneOpen`、`PaneWidth`、`ShowSearch`、`Changed(int)`、`BuildPage(int)`；侧栏可折叠、搜索过滤、内容区自动换页 |
 | `Table` | `Columns`（`TableColumn`：标题 / 宽 / 对齐 / 可排序）、`Rows`、`SortColumn` / `SortAsc`、`Selected`、`RowClicked(int)`、`Sorted(int,bool)`；数据行走 `VirtualList`，列宽弹性分配，点表头排序 |
@@ -256,7 +256,7 @@ rich->Runs = {
 | `VBox(gap)` / `HBox(gap)` | 一维栈；主轴按 `Basis`/内容取值，剩余空间按 `Grow` 分配；交叉轴 `Cross = Start/Center/End/Stretch`（默认 Stretch） |
 | `Card` | 底色 + 圆角 + 描边 + 投影，`Shadow` / `Border` / `Radius` / `Fill` 可关 |
 | `Grid(cols, gap)` | 等宽网格，行高取该行最高的子项（信息卡、磁贴布局） |
-| `ScrollView` | 单子项滚动；纵向默认，`Horizontal=true` 时支持横向（Shift+滚轮 / 触控板横滑，底部滑块）；滚轮带惯性余速、**自带自绘滚动条**（静默 2px，悬停/滚动时变粗，可拖拽） |
+| `ScrollView` | 单子项滚动；纵向默认，`Horizontal=true` 时支持横向（Shift+滚轮 / 触控板横滑，底部滑块）；滚轮一格 48px 直接落位、松手即停（无惯性甩动），**自带自绘滚动条**（静默 2px，悬停/滚动时变粗，可拖拽） |
 | `VirtualList` | **虚拟列表**：数据上万条也只实例化视口里那几行，滚走立即回收给下面的行复用（见下节） |
 | `Absolute` | 子项用 `X/Y/W/H` 绝对定位 |
 | `Spacer(size)` / `Divider()` | 留白（`size=0` 时 `Grow=1` 撑满）/ 1px 分隔线（`Vertical` 可竖排） |
